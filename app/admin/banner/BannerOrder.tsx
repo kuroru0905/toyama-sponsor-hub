@@ -19,8 +19,16 @@ type Props = {
 const sameOrder = (a: OrderPartner[], b: OrderPartner[]) => a.length === b.length && a.every((p, i) => p.id === b[i].id);
 
 export default function BannerOrder({ partners, saving, onSave }: Props) {
-  const [order, setOrder] = useState<OrderPartner[]>(partners);
+  const [order, setOrderState] = useState<OrderPartner[]>(partners);
   const [dragId, setDragId] = useState<string | null>(null);
+  // 画面の再描画を待たずに最新の並びを読めるよう、同じ内容を ref にも持つ
+  // （速くドラッグすると、離した瞬間に途中の並びが保存されてしまうのを防ぐ）
+  const orderRef = useRef<OrderPartner[]>(partners);
+  const dragRef = useRef<string | null>(null);
+  const setOrder = (next: OrderPartner[]) => {
+    orderRef.current = next;
+    setOrderState(next);
+  };
   const [announce, setAnnounce] = useState('');
   const startRef = useRef<OrderPartner[]>(partners);
   const rowRefs = useRef<Record<string, HTMLLIElement | null>>({});
@@ -28,7 +36,7 @@ export default function BannerOrder({ partners, saving, onSave }: Props) {
 
   // 親から新しい一覧が来たら（読み込み・保存後）合わせる。ドラッグ中は触らない
   useEffect(() => {
-    if (!dragId) setOrder(partners);
+    if (!dragRef.current) setOrder(partners);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partners]);
 
@@ -40,33 +48,34 @@ export default function BannerOrder({ partners, saving, onSave }: Props) {
 
   // つかんでいる位置から、入る場所を決める（ほかの行の真ん中より下にいくつあるか）
   const moveTo = (id: string, clientY: number) => {
-    setOrder((cur) => {
-      const others = cur.filter((p) => p.id !== id);
-      let target = 0;
-      for (const p of others) {
-        const el = rowRefs.current[p.id];
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        if (clientY > r.top + r.height / 2) target += 1;
-      }
-      const moving = cur.find((p) => p.id === id);
-      if (!moving) return cur;
-      const next = [...others.slice(0, target), moving, ...others.slice(target)];
-      return sameOrder(next, cur) ? cur : next;
-    });
+    const cur = orderRef.current;
+    const others = cur.filter((p) => p.id !== id);
+    let target = 0;
+    for (const p of others) {
+      const el = rowRefs.current[p.id];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (clientY > r.top + r.height / 2) target += 1;
+    }
+    const moving = cur.find((p) => p.id === id);
+    if (!moving) return;
+    const next = [...others.slice(0, target), moving, ...others.slice(target)];
+    if (!sameOrder(next, cur)) setOrder(next);
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
     if (saving || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    startRef.current = order;
+    startRef.current = orderRef.current;
+    dragRef.current = id;
     setDragId(id);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (!dragId) return;
-    moveTo(dragId, e.clientY);
+    const id = dragRef.current;
+    if (!id) return;
+    moveTo(id, e.clientY);
     // 画面の端に近づいたら少しずつスクロール（スマホで長い一覧を動かすとき用）
     const edge = 56;
     if (e.clientY < edge) window.scrollBy(0, -12);
@@ -74,29 +83,35 @@ export default function BannerOrder({ partners, saving, onSave }: Props) {
   };
 
   const finish = (e: React.PointerEvent<HTMLButtonElement>, cancel: boolean) => {
-    if (!dragId) return;
+    const id = dragRef.current;
+    if (!id) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     const prev = startRef.current;
+    dragRef.current = null;
     setDragId(null);
     if (cancel) {
       setOrder(prev);
       return;
     }
-    const moved = order.find((p) => p.id === dragId);
-    const pos = order.findIndex((p) => p.id === dragId) + 1;
-    if (moved && !sameOrder(order, prev)) setAnnounce(`「${moved.name}」を${pos}番目に動かしました`);
-    save(order, prev);
+    // 離した位置でもう一度入る場所を決めてから、ref の最新の並びを保存する
+    moveTo(id, e.clientY);
+    const final = orderRef.current;
+    const moved = final.find((p) => p.id === id);
+    const pos = final.findIndex((p) => p.id === id) + 1;
+    if (moved && !sameOrder(final, prev)) setAnnounce(`「${moved.name}」を${pos}番目に動かしました`);
+    save(final, prev);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, id: string) => {
     if (saving) return;
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
-    const i = order.findIndex((p) => p.id === id);
+    const cur = orderRef.current;
+    const i = cur.findIndex((p) => p.id === id);
     const j = e.key === 'ArrowUp' ? i - 1 : i + 1;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    const prev = order;
-    const next = [...order];
+    if (i < 0 || j < 0 || j >= cur.length) return;
+    const prev = cur;
+    const next = [...cur];
     [next[i], next[j]] = [next[j], next[i]];
     setOrder(next);
     setAnnounce(`「${next[j].name}」を${j + 1}番目に動かしました`);
