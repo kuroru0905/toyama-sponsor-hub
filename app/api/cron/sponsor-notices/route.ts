@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendMail } from '@/lib/mailer';
 import { broadcastLine, pushLine, retryKeyFor, retryKeyFromSeed } from '@/lib/lineMessaging';
 import { actTypesLabel } from '@/lib/performerApplications';
+import { runDueJobDeliveries } from '@/lib/jobDelivery';
 
 export const dynamic = 'force-dynamic';
 
@@ -277,7 +278,15 @@ async function run(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ checked: events.length, sent });
+  // 求人きっぷ：送る時刻が来た「求人配信あり」のライブの入場者に送る（失敗してもほかのお知らせには影響させない）
+  let jobKippu: { eventId: string; ok: boolean; sent: number }[] = [];
+  try {
+    jobKippu = (await runDueJobDeliveries()).map((r) => ({ eventId: r.eventId, ok: r.result.ok, sent: r.result.sent }));
+  } catch (err) {
+    console.error('[cron] 求人きっぷの送信でエラー', err);
+  }
+
+  return NextResponse.json({ checked: events.length, sent, jobKippu });
 }
 
 export const GET = run;
