@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { HttpError, requireUserEmail } from '@/lib/sponsorCoupons';
 import { LOGO_BUCKET, logoPublicUrl } from '@/lib/partnerBanner';
 import { cleanName, readLogoFile } from '@/lib/logoImage';
+import { normalizeWebsiteUrl, WebsiteUrlError } from '@/lib/websiteUrl';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -24,7 +25,7 @@ async function ownSponsor(req: NextRequest) {
   if (!/^[0-9a-f-]{36}$/i.test(sponsorId)) throw new HttpError(400, '対象の契約が指定されていません');
   const { data, error } = await supabaseAdmin
     .from('sponsors')
-    .select('id, tier, status, display_name, banner_name, logo_path, is_public')
+    .select('id, tier, status, display_name, banner_name, logo_path, website_url, is_public')
     .eq('id', sponsorId)
     .eq('email', email)
     .maybeSingle();
@@ -40,6 +41,7 @@ export async function GET(req: NextRequest) {
     const s = await ownSponsor(req);
     return NextResponse.json({
       bannerName: s.banner_name ?? '',
+      websiteUrl: s.website_url ?? '',
       displayName: s.display_name,
       logoAllowed: LOGO_TIERS.indexOf(s.tier) !== -1,
       logoUrl: LOGO_TIERS.indexOf(s.tier) !== -1 ? logoPublicUrl(s.logo_path) : null,
@@ -77,16 +79,34 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// 掲示する名前を保存（空なら掲載名を使う）
+// 掲示する名前・ホームページのURLを保存（送られてきた項目だけ。名前は空なら掲載名、URLは空ならリンクなし）
 export async function PATCH(req: NextRequest) {
   try {
     const s = await ownSponsor(req);
-    const body = (await req.json().catch(() => ({}))) as { bannerName?: unknown };
-    const raw = cleanName(body.bannerName);
-    if (raw.length > 40) throw new HttpError(400, '掲示する名前は40文字以内で入力してください');
-    const { error } = await supabaseAdmin.from('sponsors').update({ banner_name: raw || null }).eq('id', s.id);
+    const parsed: unknown = await req.json().catch(() => null);
+    const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as { bannerName?: unknown; websiteUrl?: unknown };
+    const update: { banner_name?: string | null; website_url?: string | null } = {};
+    const out: { bannerName?: string; websiteUrl?: string } = {};
+    if ('bannerName' in body) {
+      const raw = cleanName(body.bannerName);
+      if (raw.length > 40) throw new HttpError(400, '掲示する名前は40文字以内で入力してください');
+      update.banner_name = raw || null;
+      out.bannerName = raw;
+    }
+    if ('websiteUrl' in body) {
+      try {
+        const url = normalizeWebsiteUrl(body.websiteUrl);
+        update.website_url = url;
+        out.websiteUrl = url ?? '';
+      } catch (e) {
+        if (e instanceof WebsiteUrlError) throw new HttpError(400, e.message);
+        throw e;
+      }
+    }
+    if (Object.keys(update).length === 0) throw new HttpError(400, '保存する内容がありません');
+    const { error } = await supabaseAdmin.from('sponsors').update(update).eq('id', s.id);
     if (error) throw new HttpError(500, '保存に失敗しました');
-    return NextResponse.json({ bannerName: raw });
+    return NextResponse.json(out);
   } catch (err) {
     return handleError(err);
   }

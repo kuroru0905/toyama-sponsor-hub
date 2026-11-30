@@ -2,13 +2,13 @@
 
 // 管理画面：横スクロールの掲示（契約中の企業・店舗に加えて、管理者が足す掲示）
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { ChevronDown, ExternalLink, RefreshCw } from 'lucide-react';
 import { useAdmin } from '../AdminShell';
 import { Button, Field, Notice } from '@/components/ui';
 import LogoEditor from '@/app/mypage/LogoEditor';
 import BannerOrder, { OrderPartner } from './BannerOrder';
 
-type Extra = { id: string; name: string; isActive: boolean; logoUrl: string | null };
+type Extra = { id: string; name: string; isActive: boolean; logoUrl: string | null; websiteUrl: string | null };
 
 export default function AdminBannerPage() {
   const { token } = useAdmin();
@@ -23,6 +23,9 @@ export default function AdminBannerPage() {
 
   // 追加フォーム
   const [name, setName] = useState('');
+  const [site, setSite] = useState(''); // ロゴを押したときに開くホームページ（任意）
+  const [editUrlId, setEditUrlId] = useState<string | null>(null); // URLを直している足した掲示
+  const [urlDraft, setUrlDraft] = useState('');
   const [pending, setPending] = useState<File | null>(null); // 大きさ調整中の画像
   const [logo, setLogo] = useState<File | null>(null); // 調整済みのロゴ
   const [logoPreview, setLogoPreview] = useState('');
@@ -75,15 +78,40 @@ export default function AdminBannerPage() {
       const fd = new FormData();
       fd.append('name', n);
       if (logo) fd.append('file', logo);
+      if (site.trim()) fd.append('url', site.trim());
       const res = await fetch('/api/admin/banner-extras', { method: 'POST', headers: auth, body: fd });
       const j = await res.json();
       if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '追加に失敗しました' });
       setName('');
+      setSite('');
       setLogo(null);
       setMsg({ tone: 'ok', text: `「${n}」を横スクロールに追加しました。列の最後に付きます。1〜2分でサイトとLINEアプリに反映されます。` });
       load();
     } finally {
       setAdding(false);
+    }
+  };
+
+  // 足した掲示のホームページを直す（空ならリンクを外す）
+  const saveUrl = async (e: Extra, value: string) => {
+    setMsg(null);
+    setBusyId(e.id);
+    try {
+      const res = await fetch(`/api/admin/banner-extras/${e.id}`, {
+        method: 'PATCH',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ websiteUrl: value }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '保存に失敗しました' });
+      setExtras((xs) => xs.map((x) => (x.id === e.id ? { ...x, websiteUrl: j.websiteUrl ?? null } : x)));
+      setEditUrlId(null);
+      setMsg({
+        tone: 'ok',
+        text: j.websiteUrl ? `「${e.name}」のリンクを保存しました。1〜2分でサイトとLINEアプリに反映されます。` : `「${e.name}」のリンクを外しました。`,
+      });
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -167,17 +195,31 @@ export default function AdminBannerPage() {
 
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 
-      {/* 今サイトに流れている順（ドラッグで並べ替え） */}
-      <section className="rounded-panel bg-paper p-5 shadow-card">
-        <h2 className="text-base font-semibold text-ink">いま流れている順（{live.length}件）</h2>
-        {loading && live.length === 0 ? (
-          <p className="mt-3 text-sm text-ink-2">読み込み中…</p>
-        ) : live.length === 0 ? (
-          <p className="mt-3 text-sm text-ink-2">まだ何も流れていません。</p>
-        ) : (
-          <BannerOrder partners={live} saving={savingOrder} onSave={saveOrder} />
-        )}
-      </section>
+      {/* 今サイトに流れている順（ドラッグで並べ替え）。ふだんは畳んでおき、押すと開く */}
+      <details className="group rounded-panel bg-paper shadow-card">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-panel p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand [&::-webkit-details-marker]:hidden">
+          <span>
+            <span className="block text-base font-semibold text-ink">流れる順番（{live.length}件）</span>
+            <span className="mt-0.5 block text-sm text-ink-2">
+              {live.length === 0 ? 'まだ何も流れていません' : live.map((p) => p.name).join(' → ')}
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-brand">
+            <span className="group-open:hidden">並べ替える</span>
+            <span className="hidden group-open:inline">閉じる</span>
+            <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden />
+          </span>
+        </summary>
+        <div className="border-t border-line px-5 pb-5 pt-3">
+          {loading && live.length === 0 ? (
+            <p className="text-sm text-ink-2">読み込み中…</p>
+          ) : live.length === 0 ? (
+            <p className="text-sm text-ink-2">まだ何も流れていません。</p>
+          ) : (
+            <BannerOrder partners={live} saving={savingOrder} onSave={saveOrder} />
+          )}
+        </div>
+      </details>
 
       {/* 追加 */}
       <section className="space-y-5 rounded-panel bg-paper p-5 shadow-card">
@@ -235,6 +277,19 @@ export default function AdminBannerPage() {
           )}
         </div>
 
+        <Field htmlFor="extraUrl" label="ホームページのURL" optional hint="ロゴや名前を押した人に、このページを開きます。空ならリンクなし。例：https://example.com">
+          <input
+            id="extraUrl"
+            type="url"
+            inputMode="url"
+            maxLength={500}
+            value={site}
+            onChange={(e) => setSite(e.target.value)}
+            className="field-input"
+            placeholder="https://"
+          />
+        </Field>
+
         <Button onClick={add} disabled={adding || !!pending}>
           {adding ? '追加しています…' : '横スクロールに追加'}
         </Button>
@@ -289,6 +344,65 @@ export default function AdminBannerPage() {
                     >
                       削除
                     </button>
+                  )}
+                </div>
+                {/* ロゴを押したときに開くホームページ */}
+                <div className="flex w-full flex-wrap items-center gap-2 text-sm">
+                  <span className="text-ink-2">HP：</span>
+                  {editUrlId === e.id ? (
+                    <>
+                      <label className="sr-only" htmlFor={`url-${e.id}`}>
+                        「{e.name}」のホームページのURL
+                      </label>
+                      <input
+                        id={`url-${e.id}`}
+                        type="url"
+                        inputMode="url"
+                        maxLength={500}
+                        value={urlDraft}
+                        onChange={(ev) => setUrlDraft(ev.target.value)}
+                        placeholder="https://（空で保存するとリンクを外します）"
+                        className="min-w-[200px] flex-1 rounded-ctl border border-line-strong bg-paper px-3 py-1.5 text-sm text-ink focus:border-brand focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => saveUrl(e, urlDraft)}
+                        disabled={busyId === e.id}
+                        className="cursor-pointer rounded-full bg-brand px-3 py-1.5 text-sm font-semibold text-white"
+                      >
+                        {busyId === e.id ? '保存中…' : urlDraft.trim() ? '保存' : 'リンクを外す'}
+                      </button>
+                      <button type="button" onClick={() => setEditUrlId(null)} className="cursor-pointer px-1 font-semibold text-ink-2 hover:underline">
+                        やめる
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {e.websiteUrl ? (
+                        <a
+                          href={e.websiteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex max-w-[260px] items-center gap-1 truncate font-semibold text-brand underline"
+                        >
+                          <span className="truncate">{e.websiteUrl.replace(/^https?:\/\//, '')}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        </a>
+                      ) : (
+                        <span className="text-ink-2">なし</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUrlDraft(e.websiteUrl ?? '');
+                          setEditUrlId(e.id);
+                        }}
+                        disabled={busyId === e.id}
+                        className="cursor-pointer rounded-full border border-line-strong bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-surface"
+                      >
+                        {e.websiteUrl ? 'URLを直す' : 'URLを入れる'}
+                      </button>
+                    </>
                   )}
                 </div>
               </li>
