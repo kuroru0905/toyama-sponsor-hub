@@ -6,17 +6,16 @@ import { RefreshCw } from 'lucide-react';
 import { useAdmin } from '../AdminShell';
 import { Button, Field, Notice } from '@/components/ui';
 import LogoEditor from '@/app/mypage/LogoEditor';
+import BannerOrder, { OrderPartner } from './BannerOrder';
 
 type Extra = { id: string; name: string; isActive: boolean; logoUrl: string | null };
-type Partner = { id: string; name: string; logoUrl: string | null; tier: 'corporate' | 'store' | 'extra' };
-
-const TIER_LABEL: Record<Partner['tier'], string> = { corporate: '企業枠', store: '店舗枠', extra: '追加の掲示' };
 
 export default function AdminBannerPage() {
   const { token } = useAdmin();
   const auth = { Authorization: `Bearer ${token}` };
   const [extras, setExtras] = useState<Extra[]>([]);
-  const [live, setLive] = useState<Partner[]>([]);
+  const [live, setLive] = useState<OrderPartner[]>([]);
+  const [savingOrder, setSavingOrder] = useState(false);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'danger'; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -36,9 +35,11 @@ export default function AdminBannerPage() {
     try {
       const [a, b] = await Promise.all([
         fetch('/api/admin/banner-extras', { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()),
-        fetch('/api/partners-banner', { cache: 'no-store' }).then((r) => r.json()),
+        // 管理画面はサイトの一時保存を通さず、毎回データベースの最新を見る
+        fetch('/api/admin/banner-order', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }).then((r) => r.json()),
       ]);
       if (a.error) setMsg({ tone: 'danger', text: a.error });
+      else if (b.error) setMsg({ tone: 'danger', text: b.error });
       setExtras(a.extras ?? []);
       setLive(b.partners ?? []);
     } finally {
@@ -79,7 +80,7 @@ export default function AdminBannerPage() {
       if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '追加に失敗しました' });
       setName('');
       setLogo(null);
-      setMsg({ tone: 'ok', text: `「${n}」を横スクロールに追加しました。1分ほどでサイトに反映されます。` });
+      setMsg({ tone: 'ok', text: `「${n}」を横スクロールに追加しました。列の最後に付きます。1〜2分でサイトとLINEアプリに反映されます。` });
       load();
     } finally {
       setAdding(false);
@@ -104,6 +105,33 @@ export default function AdminBannerPage() {
     }
   };
 
+  // 並び順の保存（BannerOrder から呼ばれる）。失敗したら false を返して元の順に戻してもらう
+  const saveOrder = async (order: OrderPartner[]): Promise<boolean> => {
+    setMsg(null);
+    setSavingOrder(true);
+    try {
+      const res = await fetch('/api/admin/banner-order', {
+        method: 'PUT',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: order.map((p) => ({ kind: p.tier === 'extra' ? 'extra' : 'sponsor', id: p.id })) }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMsg({ tone: 'danger', text: j.error || '並び順の保存に失敗しました' });
+        if (res.status === 409) load();
+        return false;
+      }
+      setLive(order);
+      setMsg({ tone: 'ok', text: '並び順を保存しました。1〜2分でサイトとLINEアプリに反映されます。' });
+      return true;
+    } catch {
+      setMsg({ tone: 'danger', text: '並び順の保存に失敗しました。通信状況を確かめて、もう一度動かしてください' });
+      return false;
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
   const remove = async (e: Extra) => {
     setMsg(null);
     setBusyId(e.id);
@@ -112,7 +140,7 @@ export default function AdminBannerPage() {
       const j = await res.json().catch(() => ({}));
       if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '削除に失敗しました' });
       setExtras((xs) => xs.filter((x) => x.id !== e.id));
-      setMsg({ tone: 'ok', text: `「${e.name}」を削除しました。` });
+      setMsg({ tone: 'ok', text: `「${e.name}」を削除しました。1〜2分でサイトとLINEアプリからも消えます。` });
       load();
     } finally {
       setBusyId(null);
@@ -139,7 +167,7 @@ export default function AdminBannerPage() {
 
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
 
-      {/* 今サイトに流れている順 */}
+      {/* 今サイトに流れている順（ドラッグで並べ替え） */}
       <section className="rounded-panel bg-paper p-5 shadow-card">
         <h2 className="text-base font-semibold text-ink">いま流れている順（{live.length}件）</h2>
         {loading && live.length === 0 ? (
@@ -147,19 +175,7 @@ export default function AdminBannerPage() {
         ) : live.length === 0 ? (
           <p className="mt-3 text-sm text-ink-2">まだ何も流れていません。</p>
         ) : (
-          <ol className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3">
-            {live.map((p) => (
-              <li key={p.id} className="flex items-center gap-2">
-                {p.logoUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.logoUrl} alt={p.name} className="h-6 w-auto max-w-[120px] object-contain" />
-                ) : (
-                  <span className="text-sm font-semibold text-ink">{p.name}</span>
-                )}
-                <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink-2">{TIER_LABEL[p.tier]}</span>
-              </li>
-            ))}
-          </ol>
+          <BannerOrder partners={live} saving={savingOrder} onSave={saveOrder} />
         )}
       </section>
 
