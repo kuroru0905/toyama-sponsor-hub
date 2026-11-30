@@ -27,7 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   try {
     await requireAdminEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '求人が見つかりません');
-    const body = (await req.json().catch(() => ({}))) as { action?: unknown; reason?: unknown };
+    const body = (await req.json().catch(() => ({}))) as { action?: unknown; reason?: unknown; seenUpdatedAt?: unknown };
     const { data: p, error } = await supabaseAdmin
       .from('job_postings')
       .select('*, sponsors(display_name, email)')
@@ -37,6 +37,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     if (!p) throw new HttpError(404, '求人が見つかりません');
     const sp = (Array.isArray(p.sponsors) ? p.sponsors[0] : p.sponsors) as { display_name: string; email: string } | null;
     const now = new Date().toISOString();
+
+    // 審査画面を開いたあとに企業が内容を書き換えていたら、見ていない内容を公開しないよう止める
+    if (body.action === 'approve' || body.action === 'approve_revision') {
+      const seen = typeof body.seenUpdatedAt === 'string' ? new Date(body.seenUpdatedAt).getTime() : NaN;
+      if (!Number.isFinite(seen) || seen !== new Date(p.updated_at as string).getTime()) {
+        throw new HttpError(409, '審査画面を開いたあとに内容が変わりました。「最新にする」を押して、もう一度確かめてください');
+      }
+    }
 
     switch (body.action) {
       case 'approve': {

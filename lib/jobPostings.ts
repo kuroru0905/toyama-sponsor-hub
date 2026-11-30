@@ -161,7 +161,8 @@ export function normalizeApplyTarget(method: 'url' | 'email' | 'phone', raw: unk
     }
   }
   if (method === 'email') {
-    if (s.length > 254 || !/^[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[^\s@<>()"',;:]+$/.test(s)) {
+    // mailto: に「?cc=」などを混ぜられないよう、使える文字を絞る
+    if (s.length > 254 || !/^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(s)) {
       throw new HttpError(400, '応募先のメールアドレスが正しくありません');
     }
     return s;
