@@ -82,7 +82,7 @@ export async function removeJobImages(paths: (string | null | undefined)[]) {
 }
 
 // 公開中の求人の「変更の申請」を捨てるとき、申請に入っていた画像が今の画像と違えば、そのファイルも消す
-export async function discardPendingImage(row: { image_path?: unknown; pending_changes?: unknown }) {
+export async function discardPendingImage(row: Record<string, unknown>) {
   const pending = (row.pending_changes as { image_path?: string | null } | null)?.image_path ?? null;
   if (pending && pending !== row.image_path) await removeJobImages([pending]);
 }
