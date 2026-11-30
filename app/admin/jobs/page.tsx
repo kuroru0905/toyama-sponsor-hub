@@ -41,6 +41,8 @@ type Posting = Content & {
   expires_at: string | null;
   closed_reason: string | null;
   updated_at: string;
+  image_url: string | null;
+  pending_image_url: string | null;
   stats: { views: number; applyClicks: number };
 };
 type Genre = { id: string; name: string; sort_order: number; is_active: boolean };
@@ -59,6 +61,7 @@ const CHECKS = [
   '労働条件の記載もれがない：仕事内容・勤務地・給与・勤務時間・休日がそろっていて、あいまいでない',
   '応募先が正しい：URL・メール・電話が会社のものになっている（URLは開いて確かめる）',
   'ジャンルが内容に合っている',
+  '画像（ある場合）：求人に関係のある写真で、人が写っていれば了承を取っていそう・不適切なものが写っていない',
 ];
 type Tab = 'review' | 'all' | 'genres' | 'reports' | 'settings';
 
@@ -236,6 +239,37 @@ export default function AdminJobsPage() {
 
                 {openId === p.id && (
                   <div className="mt-4 space-y-4">
+                    {(() => {
+                      const now = p.image_url;
+                      const next = isRevision ? p.pending_image_url : p.image_url;
+                      if (!now && !next) return <p className="text-sm text-ink-2">画像：なし</p>;
+                      return (
+                        <div className="flex flex-wrap gap-3">
+                          {isRevision && (
+                            <figure className="w-60">
+                              {now ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={now} alt="" className="aspect-video w-full rounded-ctl border border-line object-cover" />
+                              ) : (
+                                <div className="flex aspect-video w-full items-center justify-center rounded-ctl border border-line text-xs text-ink-2">画像なし</div>
+                              )}
+                              <figcaption className="mt-1 text-xs text-ink-2">今の画像</figcaption>
+                            </figure>
+                          )}
+                          <figure className="w-60">
+                            {next ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={next} alt="" className={`aspect-video w-full rounded-ctl border object-cover ${isRevision && next !== now ? 'border-warn-line' : 'border-line'}`} />
+                            ) : (
+                              <div className="flex aspect-video w-full items-center justify-center rounded-ctl border border-line text-xs text-ink-2">画像なし</div>
+                            )}
+                            <figcaption className={`mt-1 text-xs ${isRevision && next !== now ? 'font-semibold text-warn' : 'text-ink-2'}`}>
+                              {isRevision ? (next !== now ? '変更後の画像（変わっています）' : '変更後の画像（変わりなし）') : '画像'}
+                            </figcaption>
+                          </figure>
+                        </div>
+                      );
+                    })()}
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="text-left text-ink-2">

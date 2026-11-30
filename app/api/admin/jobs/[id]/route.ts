@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { HttpError } from '@/lib/sponsorCoupons';
 import { requireAdminEmail } from '@/lib/adminAuth';
 import { errorJson } from '@/lib/adminValidation';
-import { corporateFollowEnd, endOfDayJst, isUuid, JobContent, missingFields, todayJst } from '@/lib/jobPostings';
+import { corporateFollowEnd, discardPendingImage, endOfDayJst, isUuid, JobContent, missingFields, removeJobImages, todayJst } from '@/lib/jobPostings';
 import { sendMail } from '@/lib/mailer';
 
 export const dynamic = 'force-dynamic';
@@ -108,6 +108,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
             age_reason: c.age_reason,
             apply_method: c.apply_method,
             apply_target: c.apply_target,
+            image_path: c.image_path ?? null,
             pending_changes: null,
             revision_status: null,
             revision_reject_reason: null,
@@ -117,12 +118,15 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           })
           .eq('id', p.id);
         if (e2) throw new HttpError(500, `変更を反映できませんでした（${e2.message}）`);
+        // 画像が差し替わったら、前の画像のファイルを消す
+        if (p.image_path && p.image_path !== (c.image_path ?? null)) await removeJobImages([p.image_path as string]);
         if (sp?.email) await mailSponsor(sp.email, `【まちきっぷ】求人「${c.title}」の変更を反映しました`, [`${sp.display_name} 様`, '', `求人「${c.title}」の変更を承認し、求人ページに反映しました。`]);
         return NextResponse.json({ ok: true, message: '変更を承認して、求人ページに反映しました' });
       }
       case 'reject_revision': {
         if (p.status !== 'published' || p.revision_status !== 'pending') throw new HttpError(409, '審査中の変更がありません');
         const reason = reasonOf(body.reason);
+        // 却下しても企業が直して出し直せるよう、申請の中身（画像を含む）は残す
         const { error: e2 } = await supabaseAdmin
           .from('job_postings')
           .update({ revision_status: 'rejected', revision_reject_reason: reason, updated_at: now })
@@ -139,6 +143,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       }
       case 'close': {
         if (p.status === 'closed') throw new HttpError(409, 'すでに掲載終了しています');
+        await discardPendingImage(p);
         const { error: e2 } = await supabaseAdmin
           .from('job_postings')
           .update({ status: 'closed', closed_at: now, closed_reason: 'manual', pending_changes: null, revision_status: null, updated_at: now })

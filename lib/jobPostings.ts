@@ -46,6 +46,7 @@ export type JobContent = {
   age_reason: string | null;
   apply_method: 'url' | 'email' | 'phone';
   apply_target: string;
+  image_path: string | null; // 求人の画像（1枚・任意）。公開中に差し替えると再審査
 };
 
 export const CONTENT_KEYS: (keyof JobContent)[] = [
@@ -63,7 +64,28 @@ export const CONTENT_KEYS: (keyof JobContent)[] = [
   'age_reason',
   'apply_method',
   'apply_target',
+  'image_path',
 ];
+
+// 求人の画像：ロゴと同じ公開の保存場所の jobs/ フォルダ（データベースの制約と同じ形だけ受け付ける）
+export const JOB_IMAGE_BUCKET = 'sponsor-logos';
+export const JOB_IMAGE_PATH = /^jobs\/[0-9a-f-]{36}\/[0-9a-f]{16}\.(jpg|png|webp)$/;
+export function jobImageUrl(path: string | null | undefined): string | null {
+  if (!path || !JOB_IMAGE_PATH.test(path)) return null;
+  return `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/${JOB_IMAGE_BUCKET}/${path}`;
+}
+
+// 画像ファイルを消す（ほかで使っていないものだけを渡すこと）
+export async function removeJobImages(paths: (string | null | undefined)[]) {
+  const list = Array.from(new Set(paths.filter((p): p is string => !!p && JOB_IMAGE_PATH.test(p))));
+  if (list.length > 0) await supabaseAdmin.storage.from(JOB_IMAGE_BUCKET).remove(list);
+}
+
+// 公開中の求人の「変更の申請」を捨てるとき、申請に入っていた画像が今の画像と違えば、そのファイルも消す
+export async function discardPendingImage(row: Record<string, unknown>) {
+  const pending = (row.pending_changes as { image_path?: string | null } | null)?.image_path ?? null;
+  if (pending && pending !== row.image_path) await removeJobImages([pending]);
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
@@ -156,6 +178,8 @@ export async function parseJobContent(body: Record<string, unknown>): Promise<Jo
     age_reason: ageReason,
     apply_method: applyMethod,
     apply_target: applyTarget,
+    // 画像は別のAPI（/image）でだけ変える。ここでは呼び出し側が今の値を入れる
+    image_path: null,
   };
 }
 
