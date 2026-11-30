@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   TrendingUp,
@@ -36,6 +36,7 @@ interface AdminSponsor {
   created_at: string;
   banner_name?: string | null;
   logo_url?: string | null;
+  website_url?: string | null;
   sponsor_assets?: SponsorAsset[];
 }
 
@@ -178,6 +179,31 @@ export default function AdminSponsorsPage() {
     } finally {
       setUpdatingId(null);
       setConfirmRemove(null);
+    }
+  };
+
+  // 横スクロールのロゴから開くホームページを直す（空ならリンクを外す）。成功したら true
+  const handleSaveUrl = async (sponsorId: string, value: string): Promise<boolean> => {
+    if (!token) return false;
+    setUpdatingId(sponsorId);
+    setToastMsg('');
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/admin/sponsors/${sponsorId}/banner`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ websiteUrl: value }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErrorMsg(d.error || '保存できませんでした');
+        return false;
+      }
+      setSponsors((prev) => prev.map((s) => (s.id === sponsorId ? { ...s, website_url: d.websiteUrl ?? null } : s)));
+      setToastMsg(d.websiteUrl ? 'ホームページのリンクを保存しました。1〜2分で横スクロールに反映されます。' : 'ホームページのリンクを外しました。');
+      return true;
+    } finally {
+      setUpdatingId(null);
     }
   };
 
@@ -413,6 +439,11 @@ export default function AdminSponsorsPage() {
                               onConfirm={() => handleRemoveBanner(s.id, 'name')}
                             />
                           )}
+                          <BannerUrl
+                            url={s.website_url ?? null}
+                            busy={updatingId === s.id}
+                            onSave={(v) => handleSaveUrl(s.id, v)}
+                          />
                         </div>
                         )}
 
@@ -501,6 +532,67 @@ function BannerRemove({
         {busy ? '処理中…' : label}
       </button>
       <button type="button" onClick={onCancel} className="rounded-full px-2 py-1 font-semibold text-ink-2 hover:underline cursor-pointer">
+        やめる
+      </button>
+    </span>
+  );
+}
+
+// ロゴから開くホームページ：表示と、その場での直し・外し
+function BannerUrl({ url, busy, onSave }: { url: string | null; busy: boolean; onSave: (value: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(url ?? '');
+  const inputId = useId();
+
+  if (!editing) {
+    return (
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+        <span className="text-ink-2">HP：</span>
+        {url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer" className="max-w-[260px] truncate font-semibold text-brand underline">
+            {url.replace(/^https?:\/\//, '')}
+          </a>
+        ) : (
+          <span className="text-ink-2">なし</span>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setValue(url ?? '');
+            setEditing(true);
+          }}
+          disabled={busy}
+          className="rounded-full border border-line-strong bg-paper px-3 py-1 text-xs font-semibold text-ink hover:bg-surface cursor-pointer"
+        >
+          {url ? 'URLを直す' : 'URLを入れる'}
+        </button>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex w-full flex-wrap items-center gap-2">
+      <label className="sr-only" htmlFor={inputId}>ホームページのURL</label>
+      <input
+        id={inputId}
+        type="url"
+        inputMode="url"
+        maxLength={500}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        placeholder="https://（空で保存するとリンクを外します）"
+        className="min-w-[220px] flex-1 rounded-ctl border border-line-strong bg-paper px-3 py-1.5 text-sm text-ink focus:border-brand focus:outline-none"
+      />
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          if (await onSave(value)) setEditing(false);
+        }}
+        className="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-white cursor-pointer"
+      >
+        {busy ? '保存中…' : value.trim() ? '保存' : 'リンクを外す'}
+      </button>
+      <button type="button" onClick={() => setEditing(false)} className="rounded-full px-2 py-1 text-xs font-semibold text-ink-2 hover:underline cursor-pointer">
         やめる
       </button>
     </span>

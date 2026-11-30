@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { requireAdminEmail } from '@/lib/adminAuth';
 import { HttpError } from '@/lib/sponsorCoupons';
 import { LOGO_BUCKET } from '@/lib/partnerBanner';
+import { normalizeWebsiteUrl, WebsiteUrlError } from '@/lib/websiteUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,22 +17,36 @@ function checkId(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, '見つかりません');
 }
 
-// 表示のON・OFF
+// 表示のON・OFF（isActive）と、ロゴを押したときに開くホームページ（websiteUrl、空ならリンクなし）。送られてきた項目だけ変える
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     await requireAdminEmail(req);
     checkId(params.id);
-    const body = (await req.json().catch(() => ({}))) as { isActive?: unknown };
-    if (typeof body.isActive !== 'boolean') throw new HttpError(400, '表示のON・OFFを指定してください');
+    const parsed: unknown = await req.json().catch(() => null);
+    const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as { isActive?: unknown; websiteUrl?: unknown };
+    const update: { is_active?: boolean; website_url?: string | null } = {};
+    if ('isActive' in body) {
+      if (typeof body.isActive !== 'boolean') throw new HttpError(400, '表示のON・OFFを指定してください');
+      update.is_active = body.isActive;
+    }
+    if ('websiteUrl' in body) {
+      try {
+        update.website_url = normalizeWebsiteUrl(body.websiteUrl);
+      } catch (e) {
+        if (e instanceof WebsiteUrlError) throw new HttpError(400, e.message);
+        throw e;
+      }
+    }
+    if (Object.keys(update).length === 0) throw new HttpError(400, '変える内容を指定してください');
     const { data, error } = await supabaseAdmin
       .from('partner_banner_extras')
-      .update({ is_active: body.isActive })
+      .update(update)
       .eq('id', params.id)
-      .select('id')
+      .select('id, website_url')
       .maybeSingle();
     if (error) throw new HttpError(500, '更新に失敗しました');
     if (!data) throw new HttpError(404, '見つかりません');
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, websiteUrl: data.website_url ?? null });
   } catch (err) {
     return fail(err);
   }

@@ -10,12 +10,13 @@ interface Props {
   accessToken: string;
 }
 
-type State = { bannerName: string; displayName: string; logoAllowed: boolean; logoUrl: string | null; isPublic: boolean; isActive: boolean };
+type State = { bannerName: string; websiteUrl: string; displayName: string; logoAllowed: boolean; logoUrl: string | null; isPublic: boolean; isActive: boolean };
 
 export default function LogoBanner({ sponsorId, accessToken }: Props) {
   const [state, setState] = useState<State | null>(null);
   const [name, setName] = useState('');
-  const [busy, setBusy] = useState<'upload' | 'name' | 'remove' | null>(null);
+  const [site, setSite] = useState('');
+  const [busy, setBusy] = useState<'upload' | 'name' | 'site' | 'remove' | null>(null);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'danger'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<File | null>(null); // 大きさ調整中の画像
@@ -28,6 +29,7 @@ export default function LogoBanner({ sponsorId, accessToken }: Props) {
     if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '読み込みに失敗しました' });
     setState(j);
     setName(j.bannerName || '');
+    setSite(j.websiteUrl || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, accessToken]);
 
@@ -69,6 +71,23 @@ export default function LogoBanner({ sponsorId, accessToken }: Props) {
     if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '保存に失敗しました' });
     setState((s) => (s ? { ...s, bannerName: j.bannerName } : s));
     setMsg({ tone: 'ok', text: '掲示する名前を保存しました。' });
+  };
+
+  // ロゴを押したときに開くホームページ（空で保存するとリンクなし）
+  const saveSite = async (value: string) => {
+    setMsg(null);
+    setBusy('site');
+    const res = await fetch(url, { method: 'PATCH', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ websiteUrl: value }) });
+    const j = await res.json().catch(() => ({}));
+    setBusy(null);
+    if (!res.ok) return setMsg({ tone: 'danger', text: j.error || '保存に失敗しました' });
+    const saved = (j.websiteUrl as string) || '';
+    setSite(saved);
+    setState((s) => (s ? { ...s, websiteUrl: saved } : s));
+    setMsg({
+      tone: 'ok',
+      text: saved ? 'ホームページのリンクを保存しました。1〜2分で、横スクロールのロゴから開けるようになります。' : 'ホームページのリンクを外しました。',
+    });
   };
 
   const removeLogo = async () => {
@@ -165,6 +184,44 @@ export default function LogoBanner({ sponsorId, accessToken }: Props) {
           <Button onClick={saveName} disabled={busy !== null}>
             {busy === 'name' ? '保存しています…' : '名前を保存'}
           </Button>
+
+          {/* ホームページ（企業・店舗枠のみ） */}
+          {state.logoAllowed && (
+            <div className="space-y-3 border-t border-line pt-6">
+              <Field
+                htmlFor="websiteUrl"
+                label="ホームページのURL"
+                hint="横スクロールのロゴや名前を押した人に、このページを開きます。空ならリンクなし。例：https://example.com"
+              >
+                <input
+                  id="websiteUrl"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="url"
+                  maxLength={500}
+                  value={site}
+                  onChange={(e) => setSite(e.target.value)}
+                  className="field-input"
+                  placeholder="https://"
+                />
+              </Field>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button onClick={() => saveSite(site)} disabled={busy !== null}>
+                  {busy === 'site' ? '保存しています…' : 'リンクを保存'}
+                </Button>
+                {state.websiteUrl && (
+                  <>
+                    <a href={state.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-brand underline">
+                      開いて確かめる
+                    </a>
+                    <Button variant="secondary" onClick={() => saveSite('')} disabled={busy !== null}>
+                      リンクを外す
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           {msg && <Notice tone={msg.tone === 'ok' ? 'ok' : 'danger'}>{msg.text}</Notice>}
         </div>

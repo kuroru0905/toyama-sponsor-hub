@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { requireAdminEmail } from '@/lib/adminAuth';
 import { HttpError } from '@/lib/sponsorCoupons';
 import { LOGO_BUCKET } from '@/lib/partnerBanner';
+import { normalizeWebsiteUrl, WebsiteUrlError } from '@/lib/websiteUrl';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +33,39 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   } catch (err) {
     if (err instanceof HttpError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('DELETE /api/admin/sponsors/[id]/banner error:', err);
+    return NextResponse.json({ error: 'サーバーエラーが発生しました' }, { status: 500 });
+  }
+}
+
+// 管理者：横スクロールのロゴから開くホームページのURLを直す（空ならリンクを外す）
+export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+  try {
+    await requireAdminEmail(req);
+    const id = params.id;
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, '見つかりません');
+    const parsed: unknown = await req.json().catch(() => null);
+    const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as { websiteUrl?: unknown };
+    if (!('websiteUrl' in body)) throw new HttpError(400, 'ホームページのURLを指定してください');
+    let url: string | null;
+    try {
+      url = normalizeWebsiteUrl(body.websiteUrl);
+    } catch (e) {
+      if (e instanceof WebsiteUrlError) throw new HttpError(400, e.message);
+      throw e;
+    }
+    const { data, error } = await supabaseAdmin
+      .from('sponsors')
+      .update({ website_url: url })
+      .eq('id', id)
+      .in('tier', ['corporate', 'store'])
+      .select('id')
+      .maybeSingle();
+    if (error) throw new HttpError(500, '保存に失敗しました');
+    if (!data) throw new HttpError(404, '見つかりません');
+    return NextResponse.json({ websiteUrl: url });
+  } catch (err) {
+    if (err instanceof HttpError) return NextResponse.json({ error: err.message }, { status: err.status });
+    console.error('PATCH /api/admin/sponsors/[id]/banner error:', err);
     return NextResponse.json({ error: 'サーバーエラーが発生しました' }, { status: 500 });
   }
 }
