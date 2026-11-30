@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { HttpError, requireUserEmail } from '@/lib/sponsorCoupons';
-import { corporateFollowEnd, endOfDayJst, ownCorporateSponsor, parseJobContent, resolveExpiry } from '@/lib/jobPostings';
+import { corporateFollowEnd, endOfDayJst, jobImageUrl, ownCorporateSponsor, parseJobContent, resolveExpiry } from '@/lib/jobPostings';
 import { jobStats } from '@/lib/jobStats';
 
 export const dynamic = 'force-dynamic';
@@ -38,7 +38,12 @@ export async function GET(req: NextRequest) {
       canPost: followEnd !== null,
       followEnd,
       genres: genres.data ?? [],
-      postings: rows.map((p) => ({ ...p, stats: stats[p.id as string] })),
+      postings: rows.map((p) => ({
+        ...p,
+        image_url: jobImageUrl(p.image_path as string | null),
+        pending_image_url: jobImageUrl((p.pending_changes as { image_path?: string | null } | null)?.image_path ?? null),
+        stats: stats[p.id as string],
+      })),
     });
   } catch (err) {
     return handleError(err);

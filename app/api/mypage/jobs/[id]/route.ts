@@ -4,6 +4,7 @@ import { HttpError, requireUserEmail } from '@/lib/sponsorCoupons';
 import {
   contentOf,
   corporateFollowEnd,
+  discardPendingImage,
   endOfDayJst,
   isUuid,
   JobContent,
@@ -62,7 +63,8 @@ async function notifyAdmin(kind: '新しい申請' | '公開中の求人の変�
   });
 }
 
-const sameContent = (a: JobContent, b: JobContent) => JSON.stringify(a) === JSON.stringify(b);
+const sameContent = (a: JobContent, b: JobContent) =>
+  JSON.stringify(contentOf(a as unknown as Record<string, unknown>)) === JSON.stringify(contentOf(b as unknown as Record<string, unknown>));
 
 // 求人の編集
 // ・下書き／審査中／差し戻し：そのまま書き換える
@@ -76,6 +78,12 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     const followEnd = await requireFollow(sponsor.id);
     const posting = await ownPosting(sponsor.id, params.id);
     const content = await parseJobContent(body);
+    // 画像は /image でだけ変える。公開中で変更の申請（差し戻し含む）があれば、申請に入っている画像を引き継ぐ
+    const pending = posting.pending_changes as { image_path?: string | null } | null;
+    content.image_path =
+      posting.status === 'published' && pending
+        ? pending.image_path ?? null
+        : ((posting.image_path as string | null) ?? null);
     const expiresAt = endOfDayJst(resolveExpiry(body.expiresDate, followEnd));
     const now = new Date().toISOString();
 
@@ -152,6 +160,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
     if (action === 'close') {
       if (posting.status === 'closed') throw new HttpError(409, 'この求人はすでに掲載終了しています');
+      await discardPendingImage(posting);
       const { error } = await supabaseAdmin
         .from('job_postings')
         .update({
@@ -170,6 +179,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
     if (action === 'cancel_revision') {
       if (posting.status !== 'published' || !posting.revision_status) throw new HttpError(409, '取り消す変更がありません');
+      await discardPendingImage(posting);
       const { error } = await supabaseAdmin
         .from('job_postings')
         .update({ pending_changes: null, revision_status: null, revision_reject_reason: null, revision_submitted_at: null, updated_at: now })

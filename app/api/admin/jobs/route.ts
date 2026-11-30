@@ -4,6 +4,7 @@ import { HttpError } from '@/lib/sponsorCoupons';
 import { requireAdminEmail } from '@/lib/adminAuth';
 import { errorJson } from '@/lib/adminValidation';
 import { jobStats } from '@/lib/jobStats';
+import { jobImageUrl } from '@/lib/jobPostings';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -33,7 +34,15 @@ export async function GET(req: NextRequest) {
         const sp = Array.isArray(p.sponsors) ? p.sponsors[0] : p.sponsors;
         const { sponsors: _omit, ...rest } = p as Record<string, unknown>;
         void _omit;
-        return { ...rest, company: sp?.display_name ?? '', company_email: sp?.email ?? '', sponsor_status: sp?.status ?? '', stats: stats[p.id as string] };
+        return {
+          ...rest,
+          company: sp?.display_name ?? '',
+          company_email: sp?.email ?? '',
+          sponsor_status: sp?.status ?? '',
+          image_url: jobImageUrl(p.image_path as string | null),
+          pending_image_url: jobImageUrl((p.pending_changes as { image_path?: string | null } | null)?.image_path ?? null),
+          stats: stats[p.id as string],
+        };
       }),
       genres: genres.data ?? [],
       reports: reports.data ?? [],
