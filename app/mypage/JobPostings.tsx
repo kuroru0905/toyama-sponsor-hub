@@ -58,6 +58,8 @@ type Form = {
   ageCondition: 'none' | 'youth_regular_upper_limit';
   ageUpperLimit: string;
   ageReason: string;
+  ageConfirmNoExperience: boolean; // 上限年齢の条件①：職業経験を問わない
+  ageConfirmEqualTreatment: boolean; // 上限年齢の条件②：新卒以外も新卒と同等の処遇
   applyMethod: 'url' | 'email' | 'phone';
   applyTarget: string;
   expiresDate: string;
@@ -98,6 +100,8 @@ function toForm(p: Posting | null, followEnd: string | null, genres: Genre[]): F
     ageCondition: c?.age_condition ?? 'none',
     ageUpperLimit: c?.age_upper_limit ? String(c.age_upper_limit) : '',
     ageReason: c?.age_reason ?? '',
+    ageConfirmNoExperience: false,
+    ageConfirmEqualTreatment: false,
     applyMethod: c?.apply_method ?? 'url',
     applyTarget: c?.apply_target ?? '',
     expiresDate: p?.expires_at ? jstDate(p.expires_at) : followEnd ?? '',
@@ -161,6 +165,8 @@ export default function JobPostings({ sponsorId, companyName, accessToken }: Pro
     ageCondition: f.ageCondition,
     ageUpperLimit: f.ageCondition === 'youth_regular_upper_limit' ? Number(f.ageUpperLimit) : null,
     ageReason: f.ageCondition === 'youth_regular_upper_limit' ? f.ageReason : null,
+    ageConfirmNoExperience: f.ageConfirmNoExperience,
+    ageConfirmEqualTreatment: f.ageConfirmEqualTreatment,
     applyMethod: f.applyMethod,
     applyTarget: f.applyTarget,
     expiresDate: f.expiresDate,
@@ -470,10 +476,20 @@ function JobForm({
         <Field htmlFor="jobWage" label="給与" required hint="例：月給20万円〜（経験により優遇）">
           <input id="jobWage" className="field-input" maxLength={300} value={form.wage} onChange={(e) => set('wage', e.target.value)} />
         </Field>
-        <Field htmlFor="jobHours" label="勤務時間" required>
+        <Field
+          htmlFor="jobHours"
+          label="勤務時間"
+          required
+          hint="例：8:30〜17:30（休憩60分・実働8時間）／シフト制 9:00〜18:00、13:00〜22:00（実働7〜8時間）。残業があれば月平均も"
+        >
           <input id="jobHours" className="field-input" maxLength={300} value={form.workingHours} onChange={(e) => set('workingHours', e.target.value)} />
         </Field>
-        <Field htmlFor="jobHolidays" label="休日" required>
+        <Field
+          htmlFor="jobHolidays"
+          label="休日"
+          required
+          hint="例：土日祝（年間休日120日）、夏季・年末年始休暇あり／シフト制・週休2日（月8〜9日）、有給休暇あり"
+        >
           <input id="jobHolidays" className="field-input" maxLength={300} value={form.holidays} onChange={(e) => set('holidays', e.target.value)} />
         </Field>
       </div>
@@ -518,6 +534,29 @@ function JobForm({
             <Field htmlFor="ageReason" label="上限年齢を付ける理由" required hint="例：長期勤続によるキャリア形成を図るため、若年者等を期間の定めのない労働契約で募集（職務経験不問）">
               <textarea id="ageReason" className="field-input" rows={2} maxLength={500} value={form.ageReason} onChange={(e) => set('ageReason', e.target.value)} />
             </Field>
+            <div className="space-y-2 sm:col-span-2">
+              <p className="text-sm text-ink-2">
+                この例外で上限年齢を付けられるのは、次の2つを満たす場合だけです（期間の定めのある契約や、下限年齢を付けることはできません）。満たしていればチェックしてください。
+              </p>
+              <label className="flex cursor-pointer items-start gap-2 text-[15px]">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={form.ageConfirmNoExperience}
+                  onChange={(e) => set('ageConfirmNoExperience', e.target.checked)}
+                />
+                職業経験を問わない（応募資格に「〇〇の経験」「実務〇年以上」などを書かない）
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 text-[15px]">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={form.ageConfirmEqualTreatment}
+                  onChange={(e) => set('ageConfirmEqualTreatment', e.target.checked)}
+                />
+                新卒以外の方も、新卒と同等の処遇（同じ育成・配置・処遇の考え方）で採用する
+              </label>
+            </div>
           </div>
         )}
       </fieldset>

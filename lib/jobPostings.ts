@@ -81,6 +81,9 @@ function textOf(body: Record<string, unknown>, key: string, label: string, max: 
 }
 
 // 職種名・応募資格に年齢の条件を書かせない（年齢条件の欄でだけ扱う）
+// 上限年齢を付けるときに書けない、職務経験の条件（「未経験歓迎」「経験不問」は書ける）
+const EXPERIENCE_WORDS = /(?<!未)経験(?!不問)|経歴(?!不問)|実務(?!経験不問)|勤務歴(?!不問)|職歴(?!不問)|[0-9０-９]+\s*年以上/;
+
 const AGE_WORDS = /(\d{1,2}|[０-９]{1,2})\s*(歳|才|代)|若い方|若者限定|ミドル|シニア/;
 
 // 画面から送られた求人の中身を確かめる（下書き保存のときは空欄を許す）
@@ -121,6 +124,14 @@ export async function parseJobContent(body: Record<string, unknown>): Promise<Jo
     ageUpperLimit = n;
     ageReason = textOf(body, 'ageReason', '上限年齢を付ける理由', 500);
     if (!ageReason) throw new HttpError(400, '上限年齢を付ける理由を入力してください');
+    // 例外（若年者の長期キャリア形成：施行規則1条の3第1項3号イ）が認められる条件の確認
+    // ① 職業経験を問わない ② 新規学卒者以外も新規学卒者と同等の処遇（厚生労働省の資料より）
+    if (body.ageConfirmNoExperience !== true || body.ageConfirmEqualTreatment !== true) {
+      throw new HttpError(400, '上限年齢を付けるときは、「職業経験を問わない」「新卒以外の方も新卒と同等の処遇」の2つを確かめてチェックしてください');
+    }
+    if (EXPERIENCE_WORDS.test(requirements)) {
+      throw new HttpError(400, '上限年齢を付けるときは、応募資格に職務経験の条件（「〇〇の経験」「実務〇年以上」など）を書けません');
+    }
   }
 
   // 応募方法
