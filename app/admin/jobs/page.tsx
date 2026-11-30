@@ -40,6 +40,7 @@ type Posting = Content & {
   content_updated_at: string | null;
   expires_at: string | null;
   closed_reason: string | null;
+  updated_at: string;
   stats: { views: number; applyClicks: number };
 };
 type Genre = { id: string; name: string; sort_order: number; is_active: boolean };
@@ -147,7 +148,7 @@ export default function AdminJobsPage() {
   };
 
   const decide = async (p: Posting, action: 'approve' | 'reject' | 'approve_revision' | 'reject_revision' | 'close') => {
-    if (await call(`/api/admin/jobs/${p.id}`, 'POST', { action, reason })) {
+    if (await call(`/api/admin/jobs/${p.id}`, 'POST', { action, reason, seenUpdatedAt: p.updated_at })) {
       setOpenId(null);
       await load();
     }
@@ -257,7 +258,7 @@ export default function AdminJobsPage() {
                         })}
                       </tbody>
                     </table>
-                    {content.apply_method === 'url' && content.apply_target && (
+                    {content.apply_method === 'url' && /^https?:\/\//i.test(content.apply_target) && (
                       <a href={content.apply_target} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-brand underline">
                         応募先のURLを開いて確かめる
                       </a>
