@@ -6,6 +6,7 @@
 // ・集計は数だけ（閲覧数・応募ボタンのタップ数、ライブごとの内訳）。誰が見たかは出さない
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Field, Notice, Section } from '@/components/ui';
+import ImageCropper from './ImageCropper';
 
 const EMPLOYMENT_TYPES = ['正社員', '契約社員', 'パート・アルバイト', '派遣社員', '業務委託', 'その他'] as const;
 const AGE_MIN = 16;
@@ -87,40 +88,11 @@ const jstDate = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() 
 const fmt = (iso: string | null) => (iso ? jstDate(iso).replace(/-/g, '/') : '—');
 const todayJst = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
 
-// 画像を横長（16:9）の中央で切り抜き、横1200px以下のJPEGにする（送る前にブラウザの中で軽くする）
-const IMAGE_W = 1200;
-async function toJobImage(file: File): Promise<Blob> {
-  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('画像は PNG・JPEG・WebP のいずれかにしてください');
-  if (file.size > 10 * 1024 * 1024) throw new Error('画像は10MB以内にしてください');
-  let bmp: ImageBitmap;
-  try {
-    bmp = await createImageBitmap(file);
-  } catch {
-    throw new Error('画像を読み取れませんでした。別の画像でお試しください');
-  }
-  const ratio = 16 / 9;
-  let sw = bmp.width;
-  let sh = bmp.height;
-  if (sw / sh > ratio) sw = sh * ratio;
-  else sh = sw / ratio;
-  const sx = (bmp.width - sw) / 2;
-  const sy = (bmp.height - sh) / 2;
-  const outW = Math.max(1, Math.min(IMAGE_W, Math.round(sw))); // 小さい画像は引き伸ばさない
-  const outH = Math.max(1, Math.round(outW / ratio));
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('画像を処理できませんでした');
-  ctx.fillStyle = '#ffffff'; // 透明な部分は白にする
-  ctx.fillRect(0, 0, outW, outH);
-  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, outW, outH);
-  bmp.close();
-  for (const q of [0.85, 0.75, 0.6]) {
-    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', q));
-    if (blob && blob.size <= 950 * 1024) return blob;
-  }
-  throw new Error('画像を小さくできませんでした。別の画像でお試しください');
+// 画像として受け付けるファイル（切り抜く前の元の画像）
+function checkImageFile(file: File): string | null {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return '画像は PNG・JPEG・WebP のいずれかにしてください';
+  if (file.size > 10 * 1024 * 1024) return '画像は10MBまでにしてください';
+  return null;
 }
 
 function toForm(p: Posting | null, followEnd: string | null, genres: Genre[]): Form {
@@ -261,14 +233,23 @@ export default function JobPostings({ sponsorId, companyName, accessToken }: Pro
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
 
-  // 画像を付ける・差し替える（編集中の求人）
-  const uploadImage = async (file: File) => {
+  // 画像を選んだら、切り抜く範囲を決める画面を開く
+  const [cropFile, setCropFile] = useState<File | null>(null);
+  const pickImage = (file: File) => {
+    setError('');
+    setMessage('');
+    const bad = checkImageFile(file);
+    if (bad) return setError(bad);
+    setCropFile(file);
+  };
+
+  // 切り抜いた画像を付ける・差し替える（編集中の求人）
+  const uploadImage = async (blob: Blob) => {
     if (!form?.id) return;
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      const blob = await toJobImage(file);
       const fd = new FormData();
       fd.append('file', blob, 'job.jpg');
       const res = await fetch(`/api/mypage/jobs/${form.id}/image?sponsorId=${encodeURIComponent(sponsorId)}`, { method: 'POST', headers: auth, body: fd });
@@ -276,6 +257,7 @@ export default function JobPostings({ sponsorId, companyName, accessToken }: Pro
       if (!res.ok) throw new Error(j.error || '画像を付けられませんでした');
       setForm((f) => (f ? { ...f, imageUrl: j.imageUrl ?? f.imageUrl, pendingImageUrl: j.pendingImageUrl ?? f.pendingImageUrl } : f));
       setMessage(j.message || '画像を付けました。');
+      setCropFile(null);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : '画像を付けられませんでした');
@@ -338,8 +320,22 @@ export default function JobPostings({ sponsorId, companyName, accessToken }: Pro
             onCancel={() => setForm(null)}
             onSave={save}
             onPreview={() => setPreview(form)}
-            onUploadImage={uploadImage}
+            onPickImage={pickImage}
             onRemoveImage={removeImage}
+            cropper={
+              cropFile ? (
+                <ImageCropper
+                  file={cropFile}
+                  busy={busy}
+                  onConfirm={uploadImage}
+                  onCancel={() => setCropFile(null)}
+                  onError={(text) => {
+                    setError(text);
+                    setCropFile(null);
+                  }}
+                />
+              ) : null
+            }
           />
         )}
 
@@ -494,8 +490,9 @@ function JobForm({
   onCancel,
   onSave,
   onPreview,
-  onUploadImage,
+  onPickImage,
   onRemoveImage,
+  cropper,
 }: {
   form: Form;
   genres: Genre[];
@@ -505,8 +502,9 @@ function JobForm({
   onCancel: () => void;
   onSave: () => void;
   onPreview: () => void;
-  onUploadImage: (file: File) => void;
+  onPickImage: (file: File) => void;
   onRemoveImage: () => void;
+  cropper: React.ReactNode; // 切り抜く範囲を決める画面（画像を選んだときだけ）
 }) {
   const youthAllowed = form.employmentType === '正社員';
   const activeGenres = genres.filter((g) => g.is_active || g.id === form.genreId);
@@ -683,7 +681,7 @@ function JobForm({
           画像 <span className="text-xs font-medium text-ink-2">任意・1枚</span>
         </p>
         <p className="text-sm text-ink-2">
-          職場や仕事の様子が分かる写真がおすすめです。横長（16:9）の真ん中で自動で切り抜いて、求人ページの一覧と詳細に出します。PNG・JPEG・WebP、10MBまで。人が写る写真は、写っている方の了承を取ってください。
+          職場や仕事の様子が分かる写真がおすすめです。選んだあとに、横長（16:9）の枠で使う範囲を決められます。求人ページの一覧と詳細に出します。PNG・JPEG・WebP、10MBまで。人が写る写真は、写っている方の了承を取ってください。
         </p>
         {!form.id ? (
           <p className="text-sm text-ink-2">下書き保存すると、画像を付けられます。</p>
@@ -705,7 +703,8 @@ function JobForm({
                 </figure>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            {cropper}
+            <div className={`flex flex-wrap items-center gap-2 ${cropper ? 'hidden' : ''}`}>
               <label className={`inline-flex min-h-[40px] cursor-pointer items-center rounded-full border border-brand px-4 text-[15px] font-medium text-brand hover:bg-brand-soft ${busy ? 'pointer-events-none opacity-50' : ''}`}>
                 <input
                   type="file"
@@ -715,7 +714,7 @@ function JobForm({
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     e.target.value = '';
-                    if (f) onUploadImage(f);
+                    if (f) onPickImage(f);
                   }}
                 />
                 {form.imageUrl || form.pendingImageUrl ? '画像を差し替える' : '画像を選ぶ'}
