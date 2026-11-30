@@ -67,3 +67,50 @@ export function retryKeyFromSeed(seed: string): string {
   const h = createHash('sha256').update(seed).digest('hex').slice(0, 32);
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
+
+// 複数人にまとめて送る（Flex Message などの任意のメッセージ）。1回の宛先は500人まで
+// 返り値：送れたら true。409（同じ再送キーで送信済み）も true
+export async function multicastLine(to: string[], messages: unknown[], retryKey: string): Promise<boolean> {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!token) {
+    console.warn('[line] LINE_CHANNEL_ACCESS_TOKEN が未設定のため送信をスキップしました');
+    return false;
+  }
+  if (to.length === 0) return true;
+  if (to.length > 500) throw new Error('multicast は1回500人までです');
+  try {
+    const res = await fetch('https://api.line.me/v2/bot/message/multicast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Line-Retry-Key': retryKey },
+      body: JSON.stringify({ to, messages }),
+      cache: 'no-store',
+    });
+    if (res.ok || res.status === 409) return true;
+    console.error('[line] まとめて送信に失敗しました', res.status, await res.text());
+    return false;
+  } catch (err) {
+    console.error('[line] まとめて送信でエラー', err);
+    return false;
+  }
+}
+
+// 今月の送信できる通数（上限・使った数）。取れなければ null
+export async function lineMessageQuota(): Promise<{ limit: number | null; used: number; remaining: number | null } | null> {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!token) return null;
+  try {
+    const headers = { Authorization: `Bearer ${token}` };
+    const [q, c] = await Promise.all([
+      fetch('https://api.line.me/v2/bot/message/quota', { headers, cache: 'no-store' }),
+      fetch('https://api.line.me/v2/bot/message/quota/consumption', { headers, cache: 'no-store' }),
+    ]);
+    if (!q.ok || !c.ok) return null;
+    const quota = (await q.json()) as { type?: string; value?: number };
+    const used = ((await c.json()) as { totalUsage?: number }).totalUsage ?? 0;
+    // type = none は上限なし（従量課金のプランなど）
+    const limit = quota.type === 'limited' && typeof quota.value === 'number' ? quota.value : null;
+    return { limit, used, remaining: limit === null ? null : Math.max(0, limit - used) };
+  } catch {
+    return null;
+  }
+}

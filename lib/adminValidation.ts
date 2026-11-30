@@ -54,6 +54,21 @@ export function parseEventInput(body: Json, partial: boolean) {
   const startsAt = date(body, 'starts_at', '開演日時', !partial);
   if (startsAt !== undefined) out.starts_at = startsAt;
 
+  // 終演予定（任意。空なら開演＋3時間とみなす。求人きっぷを「終演後すぐ」送るときに使う）
+  const endsAt = date(body, 'ends_at', '終演予定', false);
+  if (endsAt !== undefined) out.ends_at = endsAt;
+
+  // 求人配信（求人きっぷ）：あり／なし、送るタイミング（終演後すぐ／日時を指定）
+  const jobDelivery = bool(body, 'job_delivery_enabled');
+  if (jobDelivery !== undefined) out.job_delivery_enabled = jobDelivery;
+  if (body.job_delivery_timing !== undefined) {
+    const t = body.job_delivery_timing;
+    if (t !== 'after_event' && t !== 'scheduled') throw new HttpError(400, '求人きっぷを送るタイミングを選んでください');
+    out.job_delivery_timing = t;
+  }
+  const jobAt = date(body, 'job_delivery_scheduled_at', '求人きっぷを送る日時', false);
+  if (jobAt !== undefined) out.job_delivery_scheduled_at = jobAt;
+
   if (body.price_jpy !== undefined || !partial) {
     const price = Number(body.price_jpy);
     if (!Number.isInteger(price) || price < 50) {
@@ -157,6 +172,10 @@ export function parseEventInput(body: Json, partial: boolean) {
 
 type Timeline = {
   starts_at?: string | null;
+  ends_at?: string | null;
+  job_delivery_enabled?: boolean | null;
+  job_delivery_timing?: string | null;
+  job_delivery_scheduled_at?: string | null;
   recruit_performers?: boolean | null;
   recruit_deadline?: string | null;
   presale_start?: string | null;
@@ -173,6 +192,16 @@ export function checkEventTimeline(input: Record<string, unknown>) {
   const presale = ms(t.presale_start);
   const general = ms(t.general_sale_start);
 
+  const ends = ms(t.ends_at);
+  if (ends !== null && starts !== null && ends <= starts) {
+    throw new HttpError(400, '終演予定は、開演日時より後にしてください');
+  }
+  // 求人きっぷは入場した人に送るので、送るのは開演より後
+  if (t.job_delivery_enabled && t.job_delivery_timing === 'scheduled') {
+    const at = ms(t.job_delivery_scheduled_at);
+    if (at === null) throw new HttpError(400, '求人きっぷを送る日時を入力してください');
+    if (starts !== null && at <= starts) throw new HttpError(400, '求人きっぷを送る日時は、開演日時より後にしてください');
+  }
   if (t.recruit_performers && deadline !== null && starts !== null && deadline > starts) {
     throw new HttpError(400, '出演者募集の締切は、開演日時より前にしてください');
   }

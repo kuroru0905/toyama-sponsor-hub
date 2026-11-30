@@ -18,12 +18,23 @@ export async function PATCH(req: NextRequest, context: { params: { id: string } 
 
     const { data: current, error: currentError } = await supabaseAdmin
       .from('live_events')
-      .select('starts_at, recruit_performers, recruit_deadline, presale_start, general_sale_start')
+      .select('starts_at, ends_at, recruit_performers, recruit_deadline, presale_start, general_sale_start, job_delivery_enabled, job_delivery_timing, job_delivery_scheduled_at, job_delivery_sent_at')
       .eq('id', context.params.id)
       .maybeSingle();
     if (currentError) throw new HttpError(500, `イベントの取得に失敗しました（${currentError.message}）`);
     if (!current) throw new HttpError(404, 'イベントが見つかりません');
     checkEventTimeline({ ...current, ...input });
+    // 求人きっぷを送り終えたライブは、求人配信の設定を変えられない（二重送信・取り消しの誤解を防ぐ）
+    if (
+      current.job_delivery_sent_at &&
+      (input.job_delivery_enabled !== undefined || input.job_delivery_timing !== undefined || input.job_delivery_scheduled_at !== undefined) &&
+      ((input.job_delivery_enabled !== undefined && input.job_delivery_enabled !== current.job_delivery_enabled) ||
+        (input.job_delivery_timing !== undefined && input.job_delivery_timing !== current.job_delivery_timing) ||
+        (input.job_delivery_scheduled_at !== undefined &&
+          new Date(String(input.job_delivery_scheduled_at)).getTime() !== new Date(String(current.job_delivery_scheduled_at)).getTime()))
+    ) {
+      throw new HttpError(409, 'このライブの求人きっぷは送信済みのため、求人配信の設定は変えられません');
+    }
     // 開演日時を過去の日時に変えるのは止める（過去のイベントの説明などの修正はできる）
     if (
       input.starts_at !== undefined &&

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, RefreshCw, Mic2, MoreHorizontal, Handshake } from 'lucide-react';
 import { useAdmin } from '../AdminShell';
+import JobDeliveryPanel from './JobDeliveryPanel';
 
 type EventStats = { sold: number; entered: number; revenue: number; sent: number; applications: number; refunded: number; refundedAmount: number; unnotified: number };
 
@@ -36,6 +37,12 @@ type AdminEvent = {
   cancelled_at: string | null;
   cancel_reason: string | null;
   cancel_notify: boolean;
+  ends_at: string | null;
+  job_delivery_enabled: boolean;
+  job_delivery_timing: 'after_event' | 'scheduled';
+  job_delivery_scheduled_at: string | null;
+  job_delivery_sent_at: string | null;
+  job_delivery_note: string | null;
   stats: EventStats;
 };
 
@@ -70,6 +77,11 @@ type EventForm = {
   general_sale_start: string; // datetime-local（日本時間）空欄＝公開と同時に販売
   stream_enabled: boolean; // 当日のライブ配信をするか
   stream_url: string; // 当日のYouTubeライブ（限定公開）URL
+  ends_at: string; // 終演予定 datetime-local（日本時間）空欄＝開演＋3時間とみなす
+  job_delivery_enabled: boolean; // 求人配信（求人きっぷ）あり／なし
+  job_delivery_timing: 'after_event' | 'scheduled'; // 終演後すぐ／日時を指定
+  job_delivery_scheduled_at: string; // datetime-local（日本時間）
+  job_delivery_locked?: boolean; // 送信済み（設定を変えられない）
 };
 
 const EMPTY: EventForm = {
@@ -92,6 +104,10 @@ const EMPTY: EventForm = {
   general_sale_start: '',
   stream_enabled: false,
   stream_url: '',
+  ends_at: '',
+  job_delivery_enabled: false,
+  job_delivery_timing: 'after_event',
+  job_delivery_scheduled_at: '',
 };
 
 const JST_MS = 9 * 60 * 60 * 1000;
@@ -121,6 +137,7 @@ export default function AdminEventsPage() {
   const [form, setForm] = useState<EventForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [ordersOf, setOrdersOf] = useState<string | null>(null);
+  const [jobOf, setJobOf] = useState<string | null>(null); // 求人きっぷの確認・送信を開いているライブ
   const [orders, setOrders] = useState<Order[]>([]);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
@@ -207,6 +224,11 @@ export default function AdminEventsPage() {
       return setError('スポンサー先行販売の開始は、一般販売の開始より前にしてください');
     if (form.general_sale_start && form.general_sale_start >= form.starts_at)
       return setError('一般販売の開始は、開演日時より前にしてください');
+    if (form.ends_at && form.ends_at <= form.starts_at) return setError('終演予定は、開演日時より後にしてください');
+    if (form.job_delivery_enabled && form.job_delivery_timing === 'scheduled') {
+      if (!form.job_delivery_scheduled_at) return setError('求人きっぷを送る日時を入力してください');
+      if (form.job_delivery_scheduled_at <= form.starts_at) return setError('求人きっぷを送る日時は、開演日時より後にしてください');
+    }
     for (const [v, label] of [
       [form.sponsor_cap_corporate, '企業の上限'],
       [form.sponsor_cap_store, 'お店の上限'],
@@ -233,6 +255,14 @@ export default function AdminEventsPage() {
       general_sale_start: localToIso(form.general_sale_start),
       stream_enabled: form.stream_enabled,
       stream_url: form.stream_enabled ? form.stream_url.trim() : '',
+      ends_at: localToIso(form.ends_at),
+      ...(form.job_delivery_locked
+        ? {}
+        : {
+            job_delivery_enabled: form.job_delivery_enabled,
+            job_delivery_timing: form.job_delivery_timing,
+            job_delivery_scheduled_at: form.job_delivery_timing === 'scheduled' ? localToIso(form.job_delivery_scheduled_at) : null,
+          }),
     };
     setSaving(true);
     try {
@@ -500,6 +530,11 @@ export default function AdminEventsPage() {
                 <input type="datetime-local" className={inputClass} value={form.general_sale_start} onChange={(e) => setForm({ ...form, general_sale_start: e.target.value })} />
               </div>
             </div>
+            <div>
+              <label className={labelClass}>終演予定（日本時間）</label>
+              <input type="datetime-local" className={inputClass} value={form.ends_at} onChange={(e) => setForm({ ...form, ends_at: e.target.value })} />
+              <p className="mt-1 text-sm text-ink-3">空欄なら開演の3時間後とみなします（求人きっぷを「終演後すぐ」送るときに使います）。</p>
+            </div>
             <p className="text-sm text-ink-3">入場ボタンは開演3時間前〜開演日の23:59まで使えます。</p>
           </div>
 
@@ -530,6 +565,57 @@ export default function AdminEventsPage() {
                   onChange={(e) => setForm({ ...form, stream_url: e.target.value })}
                 />
               </div>
+            )}
+          </div>
+
+          <div className="rounded-ctl border border-brand-line bg-brand-soft p-4 space-y-3">
+            <label className={`flex items-start gap-2.5 text-sm text-ink ${form.job_delivery_locked ? 'opacity-60' : 'cursor-pointer'}`}>
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                disabled={form.job_delivery_locked}
+                checked={form.job_delivery_enabled}
+                onChange={(e) => setForm({ ...form, job_delivery_enabled: e.target.checked })}
+              />
+              <span>
+                求人配信あり（求人きっぷ）
+                <span className="block text-sm text-ink-2">
+                  このライブに入場した人（お知らせを止めた人を除く）にだけ、公式LINEで求人ページの案内を1回送ります。チケット購入画面にもその旨を表示します。
+                  {form.job_delivery_locked && ' このライブは送信済みのため、設定は変えられません。'}
+                </span>
+              </span>
+            </label>
+            {form.job_delivery_enabled && (
+              <fieldset className="space-y-2" disabled={form.job_delivery_locked}>
+                <legend className={labelClass}>送るタイミング</legend>
+                <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
+                  <input
+                    type="radio"
+                    name="jobTiming"
+                    checked={form.job_delivery_timing === 'after_event'}
+                    onChange={() => setForm({ ...form, job_delivery_timing: 'after_event' })}
+                  />
+                  終演後すぐ（終演予定の時刻。空欄なら開演の3時間後）
+                </label>
+                <label className="flex items-center gap-2 text-sm text-ink cursor-pointer">
+                  <input
+                    type="radio"
+                    name="jobTiming"
+                    checked={form.job_delivery_timing === 'scheduled'}
+                    onChange={() => setForm({ ...form, job_delivery_timing: 'scheduled' })}
+                  />
+                  日時を指定
+                </label>
+                {form.job_delivery_timing === 'scheduled' && (
+                  <input
+                    type="datetime-local"
+                    className={inputClass}
+                    value={form.job_delivery_scheduled_at}
+                    onChange={(e) => setForm({ ...form, job_delivery_scheduled_at: e.target.value })}
+                  />
+                )}
+                <p className="text-sm text-ink-2">時刻が来たら自動で送ります（5分ごとに確認）。送る前の人数の確認と手動送信は、イベント一覧の「求人きっぷ」からできます。</p>
+              </fieldset>
             )}
           </div>
 
@@ -590,6 +676,11 @@ export default function AdminEventsPage() {
                     {ev.recruit_sponsors && !ev.cancelled_at && (
                       <span className="rounded-full border border-brand-line bg-brand-soft px-2.5 py-0.5 text-xs font-semibold text-brand">
                         協賛募集（企業{ev.sponsor_cap_corporate}・お店{ev.sponsor_cap_store}）
+                      </span>
+                    )}
+                    {ev.job_delivery_enabled && (
+                      <span className="rounded-full border border-brand-line bg-brand-soft px-2.5 py-0.5 text-xs font-semibold text-brand">
+                        求人配信あり{ev.job_delivery_sent_at ? '（送信済み）' : ''}
                       </span>
                     )}
                     {ev.recruit_performers && (
@@ -678,6 +769,11 @@ export default function AdminEventsPage() {
                         general_sale_start: isoToLocal(ev.general_sale_start),
                         stream_enabled: ev.stream_enabled,
                         stream_url: ev.stream_url ?? '',
+                        ends_at: isoToLocal(ev.ends_at),
+                        job_delivery_enabled: ev.job_delivery_enabled,
+                        job_delivery_timing: ev.job_delivery_timing ?? 'after_event',
+                        job_delivery_scheduled_at: isoToLocal(ev.job_delivery_scheduled_at),
+                        job_delivery_locked: !!ev.job_delivery_sent_at,
                       });
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
@@ -708,6 +804,14 @@ export default function AdminEventsPage() {
                   >
                     {ordersOf === ev.id ? '購入者を閉じる' : '購入者一覧'}
                   </button>
+                  {ev.job_delivery_enabled && (
+                    <button
+                      onClick={() => setJobOf(jobOf === ev.id ? null : ev.id)}
+                      className="rounded-lg border border-brand-line bg-brand-soft px-4 py-2.5 text-sm font-semibold text-brand hover:brightness-95"
+                    >
+                      {jobOf === ev.id ? '求人きっぷを閉じる' : '求人きっぷ'}
+                    </button>
+                  )}
                   {(() => {
                     // めったに使わない操作は「…」メニューにまとめる
                     const canCancel = !ev.cancelled_at || ev.stats.sold > 0 || ev.stats.unnotified > 0;
@@ -840,6 +944,8 @@ export default function AdminEventsPage() {
                     </div>
                   </div>
                 )}
+
+                {jobOf === ev.id && <JobDeliveryPanel eventId={ev.id} onSent={load} />}
 
                 {ordersOf === ev.id && (
                   <div className="mt-4 border-t border-line pt-4 overflow-x-auto">
