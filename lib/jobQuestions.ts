@@ -145,7 +145,7 @@ export function jobTextForQa(c: Pick<JobContent, 'title' | 'employment_type' | '
     `給与：${c.wage}`,
     `勤務時間：${c.working_hours}`,
     `休日：${c.holidays}`,
-    `応募資格：${c.requirements || '（書かれていない）'}`,
+    `応募資格：${c.requirements || '特になし（応募資格の指定はない）'}`,
   ].join('\n');
 }
 

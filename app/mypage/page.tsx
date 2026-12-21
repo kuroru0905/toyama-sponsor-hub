@@ -87,6 +87,22 @@ export default function MyPage() {
     if (session?.access_token) fetchMySponsors(session.access_token);
   }, [session]);
 
+  // メールのリンク（#questions など）で開いたとき、表示が出そろってから1回だけその欄まで動かす
+  const [hashScrolled, setHashScrolled] = useState(false);
+  useEffect(() => {
+    if (hashScrolled || !currentId || typeof window === 'undefined') return;
+    const id = window.location.hash.slice(1);
+    if (!id) return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ block: 'start' });
+        setHashScrolled(true);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [currentId, hashScrolled]);
+
   const fetchMySponsors = async (token: string) => {
     setDataLoading(true);
     try {
@@ -106,9 +122,14 @@ export default function MyPage() {
           };
         });
         setEditForms(forms);
-        // 有効な契約を優先して表示
+        // 有効な契約を優先して表示。求人・ききたいことへのリンク（#jobs / #questions）で開いたときは、企業枠を優先する
         setCurrentId((prev) => {
           if (prev && list.some((s) => s.id === prev)) return prev;
+          const hash = typeof window !== 'undefined' ? window.location.hash : '';
+          if (hash === '#questions' || hash === '#jobs') {
+            const corporate = list.find((s) => s.tier === 'corporate' && s.status === 'active') ?? list.find((s) => s.tier === 'corporate');
+            if (corporate) return corporate.id;
+          }
           const active = list.find((s) => s.status === 'active');
           return (active ?? list[0])?.id ?? null;
         });
