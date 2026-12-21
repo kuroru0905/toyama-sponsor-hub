@@ -75,7 +75,7 @@ function jobText(c: TextFields): string {
     `給与：${t.wage}`,
     `勤務時間：${t.working_hours}`,
     `休日：${t.holidays}`,
-    `応募資格：${t.requirements || '（記載なし）'}`,
+    `応募資格：${t.requirements || '特になし（応募資格の指定はない）'}`,
     '</job>',
   ].join('\n');
 }
