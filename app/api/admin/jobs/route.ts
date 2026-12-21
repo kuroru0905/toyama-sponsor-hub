@@ -4,7 +4,9 @@ import { HttpError } from '@/lib/sponsorCoupons';
 import { requireAdminEmail } from '@/lib/adminAuth';
 import { errorJson } from '@/lib/adminValidation';
 import { jobStats } from '@/lib/jobStats';
-import { jobImageUrl } from '@/lib/jobPostings';
+import { contentOf, jobImageUrl, type JobContent } from '@/lib/jobPostings';
+import { CHECK_LABEL, latestReviews, reviewAgreement, reviewHash } from '@/lib/aiReview';
+import { aiEnabled } from '@/lib/ai';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -28,6 +30,9 @@ export async function GET(req: NextRequest) {
     ]);
     if (postings.error || genres.error || reports.error || settings.error) throw new HttpError(500, '求人を読み込めませんでした');
     const stats = await jobStats((postings.data ?? []).map((p) => p.id as string));
+    // 審査待ちの求人には、AIの判定（いちばん新しいもの）を付ける
+    const inReview = (postings.data ?? []).filter((p) => p.status === 'pending' || (p.status === 'published' && p.revision_status === 'pending'));
+    const [reviews, agreement] = await Promise.all([latestReviews(inReview.map((p) => p.id as string)), reviewAgreement()]);
     const s = Object.fromEntries((settings.data ?? []).map((r) => [r.key, r.value]));
     return NextResponse.json({
       postings: (postings.data ?? []).map((p) => {
@@ -42,8 +47,22 @@ export async function GET(req: NextRequest) {
           image_url: jobImageUrl(p.image_path as string | null),
           pending_image_url: jobImageUrl((p.pending_changes as { image_path?: string | null } | null)?.image_path ?? null),
           stats: stats[p.id as string],
+          ai_review: (() => {
+            const r = reviews[p.id as string];
+            if (!r) return null;
+            const isRevision = p.status === 'published' && p.revision_status === 'pending' && p.pending_changes;
+            const current = isRevision ? (p.pending_changes as JobContent) : contentOf(p as Record<string, unknown>);
+            return {
+              verdict: r.verdict,
+              items: r.items.map((i) => ({ ...i, label: CHECK_LABEL[i.check] ?? i.check })),
+              created_at: r.created_at,
+              // 判定のあとに内容が変わっていたら true（古い判定）
+              stale: r.source_hash !== reviewHash(current),
+            };
+          })(),
         };
       }),
+      ai: { enabled: aiEnabled(), agreement },
       genres: genres.data ?? [],
       reports: reports.data ?? [],
       settings: { noticeNo: (s.job_info_provider_notice_no as string | null) ?? '' },

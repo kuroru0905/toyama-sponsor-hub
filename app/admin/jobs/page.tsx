@@ -3,6 +3,7 @@
 // 管理画面：求人（審査・一覧・ジャンル・「内容が違う」の知らせ・設定）
 // ・審査はチェックリスト（年齢条件／労働条件の記載もれ／応募先／ジャンル）を全部確かめてから公開。却下は理由が必須
 // ・公開中の求人の変更は、今の内容と並べて確かめ、承認すると反映（承認までは今の内容のまま載る）
+// ・AI審査：申請のときにAIが先に確かめた判定（問題なし／要確認／NG）を出す。公開するかは運営が決める
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, RefreshCw } from 'lucide-react';
 import { useAdmin } from '../AdminShell';
@@ -44,6 +45,20 @@ type Posting = Content & {
   image_url: string | null;
   pending_image_url: string | null;
   stats: { views: number; applyClicks: number };
+  easy_summary: string | null;
+  ai_review: AiReview | null;
+};
+type AiLevel = 'ok' | 'needs_check' | 'ng';
+type AiReview = {
+  verdict: AiLevel;
+  items: { check: string; label: string; level: AiLevel; message: string; quote: string }[];
+  created_at: string;
+  stale: boolean;
+};
+const AI_LEVEL: Record<AiLevel, { label: string; tone: 'ok' | 'warn' | 'danger' }> = {
+  ok: { label: '問題なし', tone: 'ok' },
+  needs_check: { label: '要確認', tone: 'warn' },
+  ng: { label: 'NG', tone: 'danger' },
 };
 type Genre = { id: string; name: string; sort_order: number; is_active: boolean };
 type Report = { id: string; posting_id: string; message: string; contact: string | null; status: 'open' | 'resolved'; created_at: string };
@@ -100,6 +115,7 @@ export default function AdminJobsPage() {
   const [checked, setChecked] = useState<boolean[]>(CHECKS.map(() => false));
   const [reason, setReason] = useState('');
   const [newGenre, setNewGenre] = useState('');
+  const [ai, setAi] = useState<{ enabled: boolean; agreement: { decided: number; mismatched: number } } | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -112,6 +128,7 @@ export default function AdminJobsPage() {
       setGenres(j.genres ?? []);
       setReports(j.reports ?? []);
       setNoticeNo(j.settings?.noticeNo ?? '');
+      setAi(j.ai ?? null);
     } catch (e) {
       setMsg({ tone: 'danger', text: e instanceof Error ? e.message : '読み込めませんでした' });
     } finally {
@@ -157,6 +174,11 @@ export default function AdminJobsPage() {
     }
   };
 
+  // AIの操作（審査画面は開いたまま）
+  const aiAction = async (p: Posting, action: 'ai_review' | 'ai_summary') => {
+    if (await call(`/api/admin/jobs/${p.id}`, 'POST', { action })) await load();
+  };
+
   const moveGenre = async (i: number, d: -1 | 1) => {
     const j = i + d;
     if (j < 0 || j >= genres.length) return;
@@ -182,6 +204,12 @@ export default function AdminJobsPage() {
           <p className="mt-1 text-sm text-ink-2">
             企業協賛のスポンサーが出す求人の審査と管理です。応募は若者から企業へ直接行い、まちきっぷは応募者の情報を預かりません。
           </p>
+          {ai && (
+            <p className="mt-1 text-xs text-ink-2">
+              {ai.enabled ? 'AI審査：オン' : 'AI審査：オフ（APIキーが未設定）'}
+              {ai.agreement.decided > 0 && `／AIの判定と運営の判断が食い違った件数：${ai.agreement.mismatched}件（判断済み${ai.agreement.decided}件中）`}
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -299,6 +327,55 @@ export default function AdminJobsPage() {
                     )}
                     <p className="text-sm text-ink-2">掲載終了日：{fmtDate(p.expires_at)}（公開時にフォロー終了日より後なら、フォロー終了日にそろえます）</p>
 
+                    <section className="space-y-2 rounded-ctl border border-line p-3" aria-label="AIの事前チェック">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-ink">
+                          AIの事前チェック{' '}
+                          {p.ai_review && <Badge tone={AI_LEVEL[p.ai_review.verdict].tone}>{AI_LEVEL[p.ai_review.verdict].label}</Badge>}
+                        </p>
+                        <Button size="sm" variant="secondary" onClick={() => aiAction(p, 'ai_review')} disabled={busy || !ai?.enabled}>
+                          {busy ? 'チェック中…' : p.ai_review ? 'AIでもう一度チェック' : 'AIでチェック'}
+                        </Button>
+                      </div>
+                      {!p.ai_review && <p className="text-sm text-ink-2">まだAIの判定がありません。{ai?.enabled ? '「AIでチェック」を押すと作ります。' : 'APIキーを設定すると使えます。'}</p>}
+                      {p.ai_review?.stale && <Notice tone="warn">AIの判定のあとに内容が変わりました。「AIでもう一度チェック」で新しい内容を確かめてください。</Notice>}
+                      {p.ai_review && (
+                        <ul className="space-y-2 text-sm">
+                          {p.ai_review.items.map((i) => (
+                            <li key={i.check} className={`rounded-ctl p-2 ${i.level === 'ng' ? 'bg-danger-soft' : i.level === 'needs_check' ? 'bg-warn-soft' : ''}`}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge tone={AI_LEVEL[i.level].tone}>{AI_LEVEL[i.level].label}</Badge>
+                                <span className="font-semibold text-ink">{i.label}</span>
+                              </div>
+                              {i.message && <p className="mt-1 text-ink">{i.message}</p>}
+                              {i.quote && <p className="mt-1 border-l-2 border-line-strong pl-2 text-xs text-ink-2">「{i.quote}」</p>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {p.ai_review && (
+                        <p className="text-xs text-ink-2">
+                          判定 {fmt(p.ai_review.created_at)}。AIは見落としや間違いをすることがあります。下のチェックリストは必ず人が確かめてください。
+                        </p>
+                      )}
+                      {p.ai_review?.verdict === 'ng' && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setReason(
+                              p.ai_review!.items
+                                .filter((i) => i.level !== 'ok')
+                                .map((i) => `・${i.label}：${i.message}`)
+                                .join('\n')
+                            )
+                          }
+                        >
+                          AIの指摘を却下の理由の下書きに入れる
+                        </Button>
+                      )}
+                    </section>
+
                     <fieldset className="space-y-2 rounded-ctl border border-line p-3">
                       <legend className="px-1 text-sm font-semibold text-ink">チェックリスト（全部確かめてから公開）</legend>
                       {CHECKS.map((c, i) => (
@@ -359,6 +436,16 @@ export default function AdminJobsPage() {
                     <div className="text-xs text-ink-2">
                       {p.company}・{p.employment_type}
                     </div>
+                    {p.status === 'published' && (
+                      <div className="mt-1 text-xs text-ink-2">
+                        AIの要約：{p.easy_summary ? 'あり' : 'なし'}
+                        {!p.easy_summary && ai?.enabled && (
+                          <button type="button" className="ml-2 font-semibold text-brand underline" disabled={busy} onClick={() => aiAction(p, 'ai_summary')}>
+                            作る
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="p-3">{genreName(p.genre_id)}</td>
                   <td className="p-3 text-xs text-ink-2">

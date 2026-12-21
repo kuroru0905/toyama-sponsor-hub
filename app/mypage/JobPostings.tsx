@@ -4,6 +4,7 @@
 // ・下書き → 運営に申請 → 審査（公開／差し戻し）。公開中の求人を直すと再審査（承認までは今の内容のまま載る）
 // ・年齢条件は初期値「年齢不問」。上限年齢は「若年者の正社員募集」のときだけ。下限は入力できない
 // ・集計は数だけ（閲覧数・応募ボタンのタップ数、ライブごとの内訳）。誰が見たかは出さない
+// ・AIの手助け：メモから各欄の下書きを作る／申請前チェック（どちらも保存はしない。公開するかは運営が決める）
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Field, Notice, Section } from '@/components/ui';
 import ImageCropper from './ImageCropper';
@@ -322,6 +323,7 @@ export default function JobPostings({ sponsorId, companyName, accessToken }: Pro
             onPreview={() => setPreview(form)}
             onPickImage={pickImage}
             onRemoveImage={removeImage}
+            ai={{ headers: auth, sponsorId, body: () => ({ ...payload(form), jobId: form.id }) }}
             cropper={
               cropFile ? (
                 <ImageCropper
@@ -493,6 +495,7 @@ function JobForm({
   onPickImage,
   onRemoveImage,
   cropper,
+  ai,
 }: {
   form: Form;
   genres: Genre[];
@@ -505,6 +508,7 @@ function JobForm({
   onPickImage: (file: File) => void;
   onRemoveImage: () => void;
   cropper: React.ReactNode; // 切り抜く範囲を決める画面（画像を選んだときだけ）
+  ai: AiProps;
 }) {
   const youthAllowed = form.employmentType === '正社員';
   const activeGenres = genres.filter((g) => g.is_active || g.id === form.genreId);
@@ -515,6 +519,8 @@ function JobForm({
       <p className="text-base font-semibold text-ink">
         {form.id ? (form.status === 'published' ? '公開中の求人を直す（承認までは今の内容のまま載ります）' : '求人を編集') : '新しい求人（下書き）'}
       </p>
+
+      <AiDraft form={form} set={set} ai={ai} />
 
       <Field htmlFor="jobGenre" label="ジャンル" required>
         <select id="jobGenre" className="field-input" value={form.genreId} onChange={(e) => set('genreId', e.target.value)}>
@@ -747,6 +753,8 @@ function JobForm({
         />
       </Field>
 
+      <AiCheck form={form} ai={ai} />
+
       <div className="flex flex-wrap gap-2">
         <Button onClick={onSave} disabled={busy || !form.title.trim()}>
           {busy ? '保存しています…' : form.status === 'published' ? '変更を審査に回す' : '下書き保存'}
@@ -759,6 +767,192 @@ function JobForm({
         </Button>
       </div>
     </div>
+  );
+}
+
+type AiProps = { headers: Record<string, string>; sponsorId: string; body: () => Record<string, unknown> };
+type AiLevel = 'ok' | 'needs_check' | 'ng';
+const AI_LEVEL: Record<AiLevel, { label: string; tone: 'ok' | 'warn' | 'danger' }> = {
+  ok: { label: '問題なし', tone: 'ok' },
+  needs_check: { label: '要確認', tone: 'warn' },
+  ng: { label: '直したほうがよい', tone: 'danger' },
+};
+
+// AIで下書き：メモから各欄の下書きを作り、確かめてから欄に入れる（入れるまでは何も変わらない）
+function AiDraft({ form, set, ai }: { form: Form; set: <K extends keyof Form>(k: K, v: Form[K]) => void; ai: AiProps }) {
+  const [open, setOpen] = useState(false);
+  const [memo, setMemo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [draft, setDraft] = useState<{
+    title: string;
+    description: string;
+    location: string;
+    wage: string;
+    workingHours: string;
+    holidays: string;
+    requirements: string;
+    missing: string[];
+  } | null>(null);
+
+  const run = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await fetch('/api/mypage/jobs/ai-draft', {
+        method: 'POST',
+        headers: { ...ai.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sponsorId: ai.sponsorId, memo, employmentType: form.employmentType }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || 'AIの下書きを作れませんでした');
+      setDraft(j.draft);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'AIの下書きを作れませんでした');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 空でない下書きだけを欄に入れる（すでに書いた欄も上書きするので、入れる前に確認を出す）
+  const apply = () => {
+    if (!draft) return;
+    const pairs: [keyof Form, string][] = [
+      ['title', draft.title],
+      ['description', draft.description],
+      ['location', draft.location],
+      ['wage', draft.wage],
+      ['workingHours', draft.workingHours],
+      ['holidays', draft.holidays],
+      ['requirements', draft.requirements],
+    ];
+    pairs.forEach(([k, v]) => {
+      if (v) set(k, v as never);
+    });
+    setDraft(null);
+    setOpen(false);
+  };
+
+  if (!open) {
+    return (
+      <div className="rounded-ctl border border-dashed border-line-strong p-3 text-sm">
+        <span className="text-ink-2">書き方に迷ったら、メモからAIが各欄の下書きを作ります。</span>{' '}
+        <button type="button" className="font-semibold text-brand underline" onClick={() => setOpen(true)}>
+          AIで下書きを作る
+        </button>
+      </div>
+    );
+  }
+
+  const rows: [string, string][] = draft
+    ? [
+        ['職種名', draft.title],
+        ['仕事内容', draft.description],
+        ['勤務地', draft.location],
+        ['給与', draft.wage],
+        ['勤務時間', draft.workingHours],
+        ['休日', draft.holidays],
+        ['応募資格', draft.requirements],
+      ]
+    : [];
+
+  return (
+    <section className="space-y-3 rounded-ctl border border-line bg-surface p-3" aria-label="AIで下書き">
+      <Field htmlFor="aiMemo" label="メモ" hint="仕事の内容、働く時間、休み、給与、場所などを、思いつくまま書いてください（3000文字まで）。メモにないことはAIも書きません">
+        <textarea id="aiMemo" className="field-input" rows={5} maxLength={3000} value={memo} onChange={(e) => setMemo(e.target.value)} />
+      </Field>
+      {error && <Notice tone="danger">{error}</Notice>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={run} disabled={busy || memo.trim().length < 10}>
+          {busy ? 'AIが書いています…（30秒ほど）' : '下書きを作る'}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+          閉じる
+        </Button>
+      </div>
+      {draft && (
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-ink">AIの下書き（まだ欄には入っていません）</p>
+          <dl className="space-y-2 text-sm">
+            {rows.map(([k, v]) => (
+              <div key={k}>
+                <dt className="font-semibold text-ink-2">{k}</dt>
+                <dd className="whitespace-pre-wrap text-ink">{v || '（メモに書かれていないので空のまま）'}</dd>
+              </div>
+            ))}
+          </dl>
+          {draft.missing.length > 0 && (
+            <Notice tone="warn">
+              メモに足りないこと：{draft.missing.join('／')}
+            </Notice>
+          )}
+          <p className="text-xs text-ink-2">AIの文章は間違えることがあります。欄に入れたあと、必ず読んで直してから保存してください。</p>
+          <Button size="sm" onClick={apply}>
+            この下書きを欄に入れる（書いてある欄も上書きします）
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// 申請前チェック：入力中の内容をAIが確かめる（保存はしない）
+function AiCheck({ form, ai }: { form: Form; ai: AiProps }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ verdict: AiLevel; items: { check: string; label: string; level: AiLevel; message: string; quote: string }[]; missing: string[] } | null>(null);
+
+  const run = async () => {
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      const res = await fetch('/api/mypage/jobs/ai-check', {
+        method: 'POST',
+        headers: { ...ai.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(ai.body()),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || 'AIのチェックができませんでした');
+      setResult(j);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'AIのチェックができませんでした');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="space-y-2 rounded-ctl border border-line p-3" aria-label="申請前チェック">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-2">申請する前に、年齢や労働条件の書き方などをAIが確かめます（保存はしません）。</p>
+        <Button size="sm" variant="secondary" onClick={run} disabled={busy || !form.title.trim()}>
+          {busy ? 'チェックしています…' : '申請前チェック'}
+        </Button>
+      </div>
+      {error && <Notice tone="danger">{error}</Notice>}
+      {result && (
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-ink">
+            結果：<Badge tone={AI_LEVEL[result.verdict].tone}>{AI_LEVEL[result.verdict].label}</Badge>
+          </p>
+          {result.missing.length > 0 && <Notice tone="warn">申請に必要な項目がまだ空です：{result.missing.join('・')}</Notice>}
+          <ul className="space-y-2 text-sm">
+            {result.items.map((i) => (
+              <li key={i.check} className={`rounded-ctl p-2 ${i.level === 'ng' ? 'bg-danger-soft' : i.level === 'needs_check' ? 'bg-warn-soft' : ''}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={AI_LEVEL[i.level].tone}>{AI_LEVEL[i.level].label}</Badge>
+                  <span className="font-semibold text-ink">{i.label}</span>
+                </div>
+                {i.message && <p className="mt-1 text-ink">{i.message}</p>}
+                {i.quote && <p className="mt-1 border-l-2 border-line-strong pl-2 text-xs text-ink-2">「{i.quote}」</p>}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-ink-2">AIの判定は目安です。公開するかどうかは、運営が内容を確かめて決めます。</p>
+        </div>
+      )}
+    </section>
   );
 }
 
