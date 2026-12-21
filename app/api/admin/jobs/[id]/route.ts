@@ -5,9 +5,15 @@ import { requireAdminEmail } from '@/lib/adminAuth';
 import { errorJson } from '@/lib/adminValidation';
 import { corporateFollowEnd, discardPendingImage, endOfDayJst, isUuid, JobContent, missingFields, removeJobImages, todayJst } from '@/lib/jobPostings';
 import { sendMail } from '@/lib/mailer';
+import { clearEasyFields, refreshEasyJob } from '@/lib/easyJob';
+import { recordAdminDecision, runJobReview } from '@/lib/aiReview';
+import { contentOf } from '@/lib/jobPostings';
+import { AiUnavailableError } from '@/lib/ai';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
+// 公開のときにAIの要約を作るので、少し長めに待つ
+export const maxDuration = 60;
 
 const MYPAGE_URL = `${process.env.NEXT_PUBLIC_SITE_URL || 'https://toyama-sponsor-hub.vercel.app'}/mypage#jobs`;
 
@@ -22,7 +28,7 @@ async function mailSponsor(email: string, subject: string, lines: string[]) {
   await sendMail({ to: email, subject, text: [...lines, '', `マイページ：${MYPAGE_URL}`, '', '――', 'まちきっぷ（運営：外山企画）'].join('\n') });
 }
 
-// 運営の操作：approve 公開／reject 却下／approve_revision 変更を承認／reject_revision 変更を却下／close 掲載終了
+// 運営の操作：approve 公開／reject 却下／approve_revision 変更を承認／reject_revision 変更を却下／close 掲載終了／ai_review AIでもう一度チェック
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     await requireAdminEmail(req);
@@ -63,8 +69,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           .eq('id', p.id)
           .eq('status', 'pending');
         if (e2) throw new HttpError(500, '公開できませんでした');
+        await recordAdminDecision(p.id as string, 'approved');
+        // やさしい求人：要約と言葉の解説を作って保存（失敗しても公開はそのまま）
+        const easyOk = await refreshEasyJob(p.id as string);
         if (sp?.email) await mailSponsor(sp.email, `【まちきっぷ】求人「${p.title}」を公開しました`, [`${sp.display_name} 様`, '', `求人「${p.title}」の審査が終わり、求人ページに公開しました。`]);
-        return NextResponse.json({ ok: true, message: '公開しました' });
+        return NextResponse.json({ ok: true, message: easyOk ? '公開しました（AIの要約も作りました）' : '公開しました（AIの要約は作れませんでした。求人ページには原文だけ出ます）' });
       }
       case 'reject': {
         if (p.status !== 'pending') throw new HttpError(409, '審査中の求人ではありません');
@@ -75,6 +84,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           .eq('id', p.id)
           .eq('status', 'pending');
         if (e2) throw new HttpError(500, '却下できませんでした');
+        await recordAdminDecision(p.id as string, 'rejected');
         if (sp?.email)
           await mailSponsor(sp.email, `【まちきっぷ】求人「${p.title}」を差し戻しました`, [
             `${sp.display_name} 様`,
@@ -115,13 +125,20 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
             revision_submitted_at: null,
             content_updated_at: now,
             updated_at: now,
+            // 古い要約が新しい内容と食い違わないよう、いったん消して作り直す
+            ...clearEasyFields(),
           })
           .eq('id', p.id);
         if (e2) throw new HttpError(500, `変更を反映できませんでした（${e2.message}）`);
+        await recordAdminDecision(p.id as string, 'approved');
+        const easyOk = await refreshEasyJob(p.id as string);
         // 画像が差し替わったら、前の画像のファイルを消す
         if (p.image_path && p.image_path !== (c.image_path ?? null)) await removeJobImages([p.image_path as string]);
         if (sp?.email) await mailSponsor(sp.email, `【まちきっぷ】求人「${c.title}」の変更を反映しました`, [`${sp.display_name} 様`, '', `求人「${c.title}」の変更を承認し、求人ページに反映しました。`]);
-        return NextResponse.json({ ok: true, message: '変更を承認して、求人ページに反映しました' });
+        return NextResponse.json({
+          ok: true,
+          message: easyOk ? '変更を承認して、求人ページに反映しました（AIの要約も作り直しました）' : '変更を承認して、求人ページに反映しました（AIの要約は作れませんでした。原文だけ出ます）',
+        });
       }
       case 'reject_revision': {
         if (p.status !== 'published' || p.revision_status !== 'pending') throw new HttpError(409, '審査中の変更がありません');
@@ -132,6 +149,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           .update({ revision_status: 'rejected', revision_reject_reason: reason, updated_at: now })
           .eq('id', p.id);
         if (e2) throw new HttpError(500, '却下できませんでした');
+        await recordAdminDecision(p.id as string, 'rejected');
         if (sp?.email)
           await mailSponsor(sp.email, `【まちきっぷ】求人「${p.title}」の変更を差し戻しました`, [
             `${sp.display_name} 様`,
@@ -150,6 +168,26 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           .eq('id', p.id);
         if (e2) throw new HttpError(500, '掲載を終了できませんでした');
         return NextResponse.json({ ok: true, message: '掲載を終了しました' });
+      }
+      case 'ai_review': {
+        // 審査中の内容（公開中の変更なら変更後の内容）を、AIでもう一度チェックする
+        const isRevision = p.status === 'published' && p.revision_status === 'pending' && p.pending_changes;
+        if (p.status !== 'pending' && !isRevision) throw new HttpError(409, '審査中の求人ではありません');
+        const c = isRevision ? (p.pending_changes as JobContent) : contentOf(p as Record<string, unknown>);
+        try {
+          await runJobReview(c, 'review', p.id as string);
+        } catch (e) {
+          if (e instanceof AiUnavailableError) throw new HttpError(503, `AIのチェックができませんでした（${e.message}）`);
+          throw e;
+        }
+        return NextResponse.json({ ok: true, message: 'AIでもう一度チェックしました' });
+      }
+      case 'ai_summary': {
+        // 公開中の求人の要約を作り直す（要約が無いとき・作れなかったときに使う）
+        if (p.status !== 'published') throw new HttpError(409, '公開中の求人ではありません');
+        const ok = await refreshEasyJob(p.id as string);
+        if (!ok) throw new HttpError(503, 'AIの要約を作れませんでした。時間をおいてもう一度お試しください');
+        return NextResponse.json({ ok: true, message: 'AIの要約を作りました' });
       }
       default:
         throw new HttpError(400, '操作が正しくありません');

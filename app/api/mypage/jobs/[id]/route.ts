@@ -14,9 +14,12 @@ import {
   resolveExpiry,
 } from '@/lib/jobPostings';
 import { sendMail, adminEmails } from '@/lib/mailer';
+import { reviewOnSubmit } from '@/lib/aiReview';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
+// 申請のときにAIの審査用の判定も作るので、少し長めに待つ
+export const maxDuration = 60;
 
 const ADMIN_JOBS_URL = `${process.env.NEXT_PUBLIC_SITE_URL || 'https://toyama-sponsor-hub.vercel.app'}/admin/jobs`;
 
@@ -103,7 +106,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         )
         .eq('id', posting.id);
       if (error) throw new HttpError(500, '保存できませんでした');
-      if (changed) await notifyAdmin('公開中の求人の変更', sponsor.display_name, email, content);
+      if (changed) {
+        await notifyAdmin('公開中の求人の変更', sponsor.display_name, email, content);
+        await reviewOnSubmit(content, posting.id);
+      }
       return NextResponse.json({
         ok: true,
         message: changed
@@ -118,6 +124,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     }
     const { error } = await supabaseAdmin.from('job_postings').update(update).eq('id', posting.id);
     if (error) throw new HttpError(500, '保存できませんでした');
+    // 審査中の内容を書き換えたら、AIの判定も新しい内容で作り直す
+    if (posting.status === 'pending') await reviewOnSubmit(content, posting.id);
     return NextResponse.json({
       ok: true,
       message:
@@ -155,6 +163,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         .in('status', ['draft', 'rejected']);
       if (error) throw new HttpError(500, '申請できませんでした');
       await notifyAdmin('新しい申請', sponsor.display_name, email, content);
+      await reviewOnSubmit(content, posting.id);
       return NextResponse.json({ ok: true, message: '運営に申請しました。審査が終わると求人ページに載ります（結果はこの画面で確かめられます）。' });
     }
 
