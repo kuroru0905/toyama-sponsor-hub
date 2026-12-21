@@ -93,14 +93,17 @@ export default function MyPage() {
     if (hashScrolled || !currentId || typeof window === 'undefined') return;
     const id = window.location.hash.slice(1);
     if (!id) return;
-    const timer = window.setTimeout(() => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.scrollIntoView({ block: 'start' });
-        setHashScrolled(true);
-      }
-    }, 300);
-    return () => window.clearTimeout(timer);
+    // 上の欄（求人の一覧など）があとから読み込まれて位置がずれるので、少し間をおいてもう一度合わせる
+    const go = () => document.getElementById(id)?.scrollIntoView({ block: 'start' });
+    const t1 = window.setTimeout(go, 300);
+    const t2 = window.setTimeout(() => {
+      go();
+      setHashScrolled(true);
+    }, 1800);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
   }, [currentId, hashScrolled]);
 
   const fetchMySponsors = async (token: string) => {
