@@ -11,6 +11,7 @@ import CorporateInquiry from './CorporateInquiry';
 import SponsorshipHistory from './SponsorshipHistory';
 import LogoBanner from './LogoBanner';
 import JobPostings from './JobPostings';
+import JobQuestions from './JobQuestions';
 import { Badge, Button, Em, Field, Notice, Section, TIER_METAL, Wordmark, buttonClass } from '@/components/ui';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
@@ -369,6 +370,7 @@ function SponsorView({
     isBusiness ? { id: 'banner', label: 'ロゴ掲示' } : null,
     isBusiness ? { id: 'coupons', label: 'クーポン' } : null,
     sponsor.tier === 'corporate' ? { id: 'jobs', label: '求人' } : null,
+    sponsor.tier === 'corporate' ? { id: 'questions', label: 'ききたいこと' } : null,
     { id: 'perform', label: '出演応募' },
     isActive && sponsor.tier === 'corporate' ? { id: 'inquiry', label: 'CM・動画の相談' } : null,
     { id: 'billing', label: isBusiness ? '協賛の履歴' : 'お支払い・解約' },
@@ -501,6 +503,8 @@ function SponsorView({
           {sponsor.tier === 'corporate' && (
             <JobPostings sponsorId={sponsor.id} companyName={sponsor.display_name} accessToken={session.access_token} />
           )}
+
+          {sponsor.tier === 'corporate' && <JobQuestions sponsorId={sponsor.id} accessToken={session.access_token} />}
 
           <PerformerApplication
             sponsorId={sponsor.id}
