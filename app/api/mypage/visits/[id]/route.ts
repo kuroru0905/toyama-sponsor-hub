@@ -4,7 +4,7 @@ import { HttpError, requireUserEmail } from '@/lib/sponsorCoupons';
 import { corporateFollowEnd, isUuid, ownCorporateSponsor } from '@/lib/jobPostings';
 import { errorJson } from '@/lib/adminValidation';
 import { adminEmails, sendMail } from '@/lib/mailer';
-import { assertReady, assertUnderLimit, parseVisitContent, runVisitReview, type VisitRow } from '@/lib/workplaceVisits';
+import { assertReady, assertSubmitRate, assertUnderLimit, parseVisitContent, runVisitReview, type VisitRow } from '@/lib/workplaceVisits';
 import { VISIT_RULES, visitKindLabel } from '@/lib/visitRules';
 
 export const dynamic = 'force-dynamic';
@@ -77,6 +77,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       if (!VISIT_RULES.every((_, i) => agreed[i] === true)) throw new HttpError(400, '「守ること」を全部確かめて、チェックを入れてください');
       assertReady(visit, followEnd);
       await assertUnderLimit(sponsor.id, visit.id);
+      await assertSubmitRate(sponsor.id);
       await update(visit, { status: 'pending', submitted_at: now, rules_confirmed_at: now, reject_reason: null });
       await sendMail({
         to: adminEmails(),
