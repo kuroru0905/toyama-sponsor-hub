@@ -9,7 +9,8 @@
 // ・リンクにはライブのIDだけを付ける（どの案内から来たか分かるように。個人を特定する値は付けない）
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { lineMessageQuota, multicastLine, retryKeyFromSeed } from '@/lib/lineMessaging';
-import { fetchAllRows } from '@/lib/jobPostings';
+import { corporateFollowEnd, fetchAllRows } from '@/lib/jobPostings';
+import { visitPhase, type VisitSlot } from '@/lib/visitRules';
 
 const LIFF_URL = process.env.LIFF_URL || 'https://liff.line.me/2012539866-QYeWMdED';
 const DEFAULT_SHOW_HOURS = 3; // 終演予定が空のとき、開演からこの時間で終わったとみなす
@@ -18,6 +19,7 @@ const CHUNK = 500; // multicast の1回の宛先上限
 const RETRY_FAILED_AFTER_MS = 10 * 60 * 1000; // 送れなかった行を、この時間のあとに送り直す
 
 export const jobPageUrl = (eventId: string) => `${LIFF_URL}/jobs?e=${eventId}`;
+export const visitPageUrl = (eventId: string) => `${LIFF_URL}/visits?e=${eventId}`;
 export const settingsUrl = () => `${LIFF_URL}/settings`;
 
 type EventRow = {
@@ -51,6 +53,23 @@ export async function publishedJobCount(): Promise<number> {
     .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`);
   if (error) throw error;
   return count ?? 0;
+}
+
+// 申込を受け付けている見学きっぷがあるか（あるときだけ、メッセージに「見学・体験を見る」を足す）。読めなくても求人きっぷは送る
+async function hasOpenVisits(): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('workplace_visits')
+    .select('sponsor_id, slots, apply_deadline')
+    .eq('status', 'published')
+    .gt('apply_deadline', new Date().toISOString());
+  if (error) {
+    console.error('[job-kippu] 見学きっぷを読めませんでした', error.message);
+    return false;
+  }
+  for (const v of data ?? []) {
+    if (visitPhase(v as { slots: VisitSlot[]; apply_deadline: string | null }) === 'open' && (await corporateFollowEnd(v.sponsor_id as string))) return true;
+  }
+  return false;
 }
 
 // 送る相手（入場済み・お知らせ停止していない）
@@ -103,7 +122,7 @@ export async function estimateDelivery(eventId: string): Promise<DeliveryEstimat
   };
 }
 
-function flexMessage(eventTitle: string, eventId: string) {
+function flexMessage(eventTitle: string, eventId: string, withVisits: boolean) {
   const title = eventTitle.length > 40 ? `${eventTitle.slice(0, 39)}…` : eventTitle;
   return {
     type: 'flex',
@@ -135,6 +154,9 @@ function flexMessage(eventTitle: string, eventId: string) {
         spacing: 'sm',
         contents: [
           { type: 'button', style: 'primary', color: '#1a5cff', action: { type: 'uri', label: '求人を見る', uri: jobPageUrl(eventId) } },
+          ...(withVisits
+            ? [{ type: 'button', style: 'secondary', action: { type: 'uri', label: '見学・体験を見る', uri: visitPageUrl(eventId) } }]
+            : []),
           { type: 'button', style: 'link', height: 'sm', action: { type: 'uri', label: 'お知らせを止める', uri: settingsUrl() } },
         ],
       },
@@ -209,7 +231,7 @@ export async function sendJobKippu(eventId: string, opts: { manual: boolean }): 
   const allowed = new Set(pendingUsers);
   const sendRows = rows.filter((r) => allowed.has(r.line_user_id as string)); // 送る直前にお知らせを止めた人は除く
 
-  const message = flexMessage(e.title, e.id);
+  const message = flexMessage(e.title, e.id, await hasOpenVisits());
   let ok = 0;
   let failed = 0;
   for (let i = 0; i < sendRows.length; i += CHUNK) {
