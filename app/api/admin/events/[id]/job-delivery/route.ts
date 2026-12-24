@@ -14,7 +14,8 @@ const checkId = (id: string) => {
 };
 
 // 求人きっぷの送信予定数・送信状況（送る前の確認用）
-export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     checkId(params.id);
@@ -34,7 +35,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 }
 
 // 手動で送る。body: { confirmCount }＝確認画面で見た「これから送る人数」。それより増えていたら送らずに確かめ直してもらう
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     checkId(params.id);

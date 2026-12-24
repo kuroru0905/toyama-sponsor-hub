@@ -17,7 +17,8 @@ const MYPAGE_URL = `${process.env.NEXT_PUBLIC_SITE_URL || 'https://toyama-sponso
 const STALE = '画面を開いたあとに内容が変わりました。「最新にする」を押して、もう一度確かめてください';
 
 // 運営の操作：approve 公開／reject 差し戻し／cancel 中止／ai_review AIでもう一度チェック
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '見学きっぷが見つかりません');

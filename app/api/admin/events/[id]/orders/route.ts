@@ -7,14 +7,14 @@ import { errorJson } from '@/lib/adminValidation';
 export const dynamic = 'force-dynamic';
 
 // イベントの購入者一覧（支払済み・入場済み）
-export async function GET(req: NextRequest, context: { params: { id: string } }) {
+export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     await requireAdminEmail(req);
-    if (!/^[0-9a-f-]{36}$/i.test(context.params.id)) throw new HttpError(404, 'イベントが見つかりません');
+    if (!/^[0-9a-f-]{36}$/i.test((await context.params).id)) throw new HttpError(404, 'イベントが見つかりません');
     const { data, error } = await supabaseAdmin
       .from('ticket_orders')
       .select('id, display_name, status, amount_jpy, paid_at, used_at')
-      .eq('event_id', context.params.id)
+      .eq('event_id', (await context.params).id)
       .in('status', ['paid', 'used', 'refunded'])
       .order('paid_at', { ascending: true });
     if (error) throw new HttpError(500, '購入者一覧の取得に失敗しました');

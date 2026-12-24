@@ -8,7 +8,8 @@ import { isUuid } from '@/lib/jobPostings';
 export const dynamic = 'force-dynamic';
 
 // 「内容が違う」の知らせを対応済み／未対応にする
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '見つかりません');

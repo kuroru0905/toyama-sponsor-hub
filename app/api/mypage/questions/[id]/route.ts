@@ -10,7 +10,8 @@ export const maxDuration = 60;
 
 // 企業：質問に回答する。回答は運営（しゅーま）が確かめてから公開される
 // 回答の確認待ちのあいだは、書き直して送り直せる
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const email = await requireUserEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '質問が見つかりません');

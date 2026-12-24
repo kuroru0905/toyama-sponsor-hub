@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 // クーポン編集・審査。承認・差し戻しをしたら、スポンサーの登録メールアドレスに結果を送る
-export async function PATCH(req: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     await requireAdminEmail(req);
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -20,7 +20,7 @@ export async function PATCH(req: NextRequest, context: { params: { id: string } 
     const { data, error } = await supabaseAdmin
       .from('sponsor_coupons')
       .update(input)
-      .eq('id', context.params.id)
+      .eq('id', (await context.params).id)
       .select('id, shop_name, benefit_title, review_status, review_note, sponsor_id')
       .maybeSingle();
     if (error) throw new HttpError(500, 'クーポンの更新に失敗しました');

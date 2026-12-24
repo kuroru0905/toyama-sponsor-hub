@@ -18,7 +18,8 @@ function checkId(id: string) {
 }
 
 // 表示のON・OFF（isActive）と、ロゴを押したときに開くホームページ（websiteUrl、空ならリンクなし）。送られてきた項目だけ変える
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     checkId(params.id);
@@ -53,7 +54,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 }
 
 // 削除（ロゴの画像も消す）
-export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     checkId(params.id);
