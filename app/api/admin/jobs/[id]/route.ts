@@ -29,7 +29,8 @@ async function mailSponsor(email: string, subject: string, lines: string[]) {
 }
 
 // 運営の操作：approve 公開／reject 却下／approve_revision 変更を承認／reject_revision 変更を却下／close 掲載終了／ai_review AIでもう一度チェック
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '求人が見つかりません');

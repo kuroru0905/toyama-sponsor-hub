@@ -73,7 +73,8 @@ const sameContent = (a: JobContent, b: JobContent) =>
 // ・下書き／審査中／差し戻し：そのまま書き換える
 // ・公開中：新しい内容は再審査に回し、承認されるまでは今の内容を載せ続ける（掲載終了日だけはすぐ変わる）
 // ・掲載終了：書き換えて下書きに戻す（もう一度申請できる）
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const email = await requireUserEmail(req);
     const body = await readBody(req);
@@ -141,7 +142,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 }
 
 // 操作：submit 運営に申請／close 掲載終了／cancel_revision 変更の申請を取り消す
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const email = await requireUserEmail(req);
     const body = await readBody(req);

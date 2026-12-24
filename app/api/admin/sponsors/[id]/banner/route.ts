@@ -9,7 +9,8 @@ export const dynamic = 'force-dynamic';
 
 // 管理者：上部の横スクロールに出るロゴ・掲示名を外す（不適切な画像や名前への対応）
 // ?target=logo → ロゴを消して名前の掲示に戻す / ?target=name → 掲示名を消して掲載名に戻す
-export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     const id = params.id;
@@ -38,7 +39,8 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
 }
 
 // 管理者：横スクロールのロゴから開くホームページのURLを直す（空ならリンクを外す）
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     const id = params.id;

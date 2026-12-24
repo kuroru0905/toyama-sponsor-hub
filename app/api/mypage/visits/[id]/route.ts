@@ -45,7 +45,8 @@ async function update(visit: VisitRow, patch: Record<string, unknown>) {
 }
 
 // 編集：保存すると下書きに戻る（申請し直して、審査が終わるとまた載る）
-export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const { body, sponsor, visit } = await context(req, params.id);
     await requireFollow(sponsor.id);
@@ -65,7 +66,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 }
 
 // 操作：submit 運営に申請／cancel 中止（公開中のもの）／delete 削除（一度も公開していないもの）
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const { body, sponsor, visit } = await context(req, params.id);
     const now = new Date().toISOString();

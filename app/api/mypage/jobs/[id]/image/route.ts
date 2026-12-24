@@ -44,7 +44,8 @@ async function load(req: NextRequest, id: string, sponsorId: string | null) {
 }
 
 // 画像を付ける・差し替える（multipart の file）。?sponsorId=...
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const { email, sponsor, posting } = await load(req, params.id, req.nextUrl.searchParams.get('sponsorId'));
     const file = await readLogoFile(req);
@@ -97,7 +98,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 }
 
 // 画像を外す（公開中でもすぐ反映）。?sponsorId=...
-export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const { posting } = await load(req, params.id, req.nextUrl.searchParams.get('sponsorId'));
     const now = new Date().toISOString();

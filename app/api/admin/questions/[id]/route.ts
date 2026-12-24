@@ -30,7 +30,8 @@ function noteOf(v: unknown): string {
   return s;
 }
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     await requireAdminEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '質問が見つかりません');

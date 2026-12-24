@@ -8,10 +8,10 @@ import { parseEventInput, checkEventTimeline, errorJson } from '@/lib/adminValid
 export const dynamic = 'force-dynamic';
 
 // イベント編集（送られた項目だけ）。誤って作ったイベントは DELETE で削除できる（購入・応募があるものは非公開に）
-export async function PATCH(req: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     await requireAdminEmail(req);
-    if (!/^[0-9a-f-]{36}$/i.test(context.params.id)) throw new HttpError(404, 'イベントが見つかりません');
+    if (!/^[0-9a-f-]{36}$/i.test((await context.params).id)) throw new HttpError(404, 'イベントが見つかりません');
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const input = parseEventInput(body, true);
     if (Object.keys(input).length === 0) throw new HttpError(400, '変更する項目がありません');
@@ -19,7 +19,7 @@ export async function PATCH(req: NextRequest, context: { params: { id: string } 
     const { data: current, error: currentError } = await supabaseAdmin
       .from('live_events')
       .select('starts_at, ends_at, recruit_performers, recruit_deadline, presale_start, general_sale_start, job_delivery_enabled, job_delivery_timing, job_delivery_scheduled_at, job_delivery_sent_at')
-      .eq('id', context.params.id)
+      .eq('id', (await context.params).id)
       .maybeSingle();
     if (currentError) throw new HttpError(500, `イベントの取得に失敗しました（${currentError.message}）`);
     if (!current) throw new HttpError(404, 'イベントが見つかりません');
@@ -59,7 +59,7 @@ export async function PATCH(req: NextRequest, context: { params: { id: string } 
     const { data, error } = await supabaseAdmin
       .from('live_events')
       .update(input)
-      .eq('id', context.params.id)
+      .eq('id', (await context.params).id)
       .select('id')
       .maybeSingle();
     if (error) throw new HttpError(500, `イベントの更新に失敗しました（${error.message}）`);
@@ -75,11 +75,11 @@ export async function PATCH(req: NextRequest, context: { params: { id: string } 
 // - 支払い済み・入場済みのチケットがある、または出演応募があるイベントは消せない（非公開にする）
 // - 支払い途中（決済画面を開いただけ）の注文は、Stripeの決済画面を閉じてから注文ごと消す
 //   （消したあとに支払われて、チケットのないまま請求される事故を防ぐ）
-export async function DELETE(req: NextRequest, context: { params: { id: string } }) {
+export async function DELETE(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     await requireAdminEmail(req);
-    if (!/^[0-9a-f-]{36}$/i.test(context.params.id)) throw new HttpError(404, 'イベントが見つかりません');
-    const id = context.params.id;
+    if (!/^[0-9a-f-]{36}$/i.test((await context.params).id)) throw new HttpError(404, 'イベントが見つかりません');
+    const id = (await context.params).id;
 
     const { data: ev, error: evError } = await supabaseAdmin.from('live_events').select('id, title').eq('id', id).maybeSingle();
     if (evError) throw new HttpError(500, `イベントの取得に失敗しました（${evError.message}）`);

@@ -9,7 +9,7 @@ export const runtime = 'nodejs';
 // クーポン編集
 // - 内容（店舗名・特典）を変えたら、もう一度「審査中」に戻る
 // - 公開/非公開の切り替えだけなら審査不要
-export async function PATCH(req: NextRequest, context: { params: { id: string } }) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const email = await requireUserEmail(req);
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -17,7 +17,7 @@ export async function PATCH(req: NextRequest, context: { params: { id: string } 
     const { data: coupon, error: fetchError } = await supabaseAdmin
       .from('sponsor_coupons')
       .select('id, sponsor_id')
-      .eq('id', context.params.id)
+      .eq('id', (await context.params).id)
       .maybeSingle();
     if (fetchError) throw new HttpError(500, 'データの取得に失敗しました');
     if (!coupon || !coupon.sponsor_id) throw new HttpError(404, 'クーポンが見つかりません');

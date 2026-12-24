@@ -10,7 +10,8 @@ export const runtime = 'nodejs';
 export const maxDuration = 60;
 
 // 企業：質問への回答の下書きをAIが作る（保存はしない。求人に書かれていないことは作らない）
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   try {
     const email = await requireUserEmail(req);
     if (!isUuid(params.id)) throw new HttpError(404, '質問が見つかりません');
