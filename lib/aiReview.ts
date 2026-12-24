@@ -136,11 +136,15 @@ export async function reviewOnSubmit(c: JobContent, postingId: string): Promise<
 }
 
 // 運営が公開・却下したときに、いちばん新しい審査用の判定に運営の判断を記録する
-export async function recordAdminDecision(postingId: string, decision: 'approved' | 'rejected'): Promise<void> {
+export async function recordAdminDecision(
+  postingId: string,
+  decision: 'approved' | 'rejected',
+  targetType: 'job_posting' | 'workplace_visit' = 'job_posting'
+): Promise<void> {
   const { data } = await supabaseAdmin
     .from('ai_reviews')
     .select('id')
-    .eq('target_type', 'job_posting')
+    .eq('target_type', targetType)
     .eq('target_id', postingId)
     .eq('kind', 'review')
     .is('admin_decision', null)
@@ -152,14 +156,17 @@ export async function recordAdminDecision(postingId: string, decision: 'approved
 }
 
 // 運営画面用：求人ごとのいちばん新しい審査用の判定
-export async function latestReviews(postingIds: string[]): Promise<Record<string, { verdict: Level; items: ReviewItem[]; source_hash: string | null; created_at: string }>> {
+export async function latestReviews(
+  postingIds: string[],
+  targetType: 'job_posting' | 'workplace_visit' = 'job_posting'
+): Promise<Record<string, { verdict: Level; items: ReviewItem[]; source_hash: string | null; created_at: string }>> {
   if (postingIds.length === 0) return {};
   const out: Record<string, { verdict: Level; items: ReviewItem[]; source_hash: string | null; created_at: string }> = {};
   for (let i = 0; i < postingIds.length; i += 200) {
     const { data } = await supabaseAdmin
       .from('ai_reviews')
       .select('target_id, verdict, items, source_hash, created_at')
-      .eq('target_type', 'job_posting')
+      .eq('target_type', targetType)
       .eq('kind', 'review')
       .in('target_id', postingIds.slice(i, i + 200))
       .order('created_at', { ascending: false });

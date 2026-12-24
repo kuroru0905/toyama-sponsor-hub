@@ -12,6 +12,7 @@ import SponsorshipHistory from './SponsorshipHistory';
 import LogoBanner from './LogoBanner';
 import JobPostings from './JobPostings';
 import JobQuestions from './JobQuestions';
+import WorkplaceVisits from './WorkplaceVisits';
 import { Badge, Button, Em, Field, Notice, Section, TIER_METAL, Wordmark, buttonClass } from '@/components/ui';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
@@ -125,11 +126,11 @@ export default function MyPage() {
           };
         });
         setEditForms(forms);
-        // 有効な契約を優先して表示。求人・ききたいことへのリンク（#jobs / #questions）で開いたときは、企業枠を優先する
+        // 有効な契約を優先して表示。求人・ききたいこと・見学きっぷへのリンク（#jobs / #questions / #visits）で開いたときは、企業枠を優先する
         setCurrentId((prev) => {
           if (prev && list.some((s) => s.id === prev)) return prev;
           const hash = typeof window !== 'undefined' ? window.location.hash : '';
-          if (hash === '#questions' || hash === '#jobs') {
+          if (hash === '#questions' || hash === '#jobs' || hash === '#visits') {
             const corporate = list.find((s) => s.tier === 'corporate' && s.status === 'active') ?? list.find((s) => s.tier === 'corporate');
             if (corporate) return corporate.id;
           }
@@ -395,6 +396,7 @@ function SponsorView({
     isBusiness ? { id: 'coupons', label: 'クーポン' } : null,
     sponsor.tier === 'corporate' ? { id: 'jobs', label: '求人' } : null,
     sponsor.tier === 'corporate' ? { id: 'questions', label: 'ききたいこと' } : null,
+    sponsor.tier === 'corporate' ? { id: 'visits', label: '見学きっぷ' } : null,
     { id: 'perform', label: '出演応募' },
     isActive && sponsor.tier === 'corporate' ? { id: 'inquiry', label: 'CM・動画の相談' } : null,
     { id: 'billing', label: isBusiness ? '協賛の履歴' : 'お支払い・解約' },
@@ -529,6 +531,8 @@ function SponsorView({
           )}
 
           {sponsor.tier === 'corporate' && <JobQuestions sponsorId={sponsor.id} accessToken={session.access_token} />}
+
+          {sponsor.tier === 'corporate' && <WorkplaceVisits sponsorId={sponsor.id} accessToken={session.access_token} />}
 
           <PerformerApplication
             sponsorId={sponsor.id}

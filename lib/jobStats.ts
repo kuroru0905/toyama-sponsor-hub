@@ -10,20 +10,25 @@ export type JobStat = {
   byEvent: { eventId: string | null; eventTitle: string; views: number; applyClicks: number }[];
 };
 
-type Row = { posting_id: string; event_type: 'view' | 'apply_click'; delivery_id: string | null };
+type Row = { target: string; event_type: 'view' | 'apply_click'; delivery_id: string | null };
 
-export async function jobStats(postingIds: string[]): Promise<Record<string, JobStat>> {
+// 求人（job_posting_events）と見学きっぷ（workplace_visit_events）は、同じ数え方
+export const jobStats = (postingIds: string[]) => statsOf('job_posting_events', 'posting_id', postingIds);
+export const visitStats = (visitIds: string[]) => statsOf('workplace_visit_events', 'visit_id', visitIds);
+
+async function statsOf(table: string, idCol: 'posting_id' | 'visit_id', postingIds: string[]): Promise<Record<string, JobStat>> {
   const out: Record<string, JobStat> = {};
   postingIds.forEach((id) => (out[id] = { views: 0, applyClicks: 0, byEvent: [] }));
   if (postingIds.length === 0) return out;
 
   const rows = await fetchAllRows<Row>((from, to) =>
     supabaseAdmin
-      .from('job_posting_events')
-      .select('posting_id, event_type, delivery_id')
-      .in('posting_id', postingIds)
+      .from(table)
+      .select(`target:${idCol}, event_type, delivery_id`)
+      .in(idCol, postingIds)
       .order('id')
       .range(from, to)
+      .returns<Row[]>()
   );
 
   // 求人きっぷ（送信記録）→ ライブ
@@ -42,15 +47,15 @@ export async function jobStats(postingIds: string[]): Promise<Record<string, Job
 
   const per: Record<string, Record<string, { views: number; applyClicks: number }>> = {};
   rows.forEach((r) => {
-    const s = out[r.posting_id];
+    const s = out[r.target];
     if (!s) return;
     if (r.event_type === 'view') s.views += 1;
     else s.applyClicks += 1;
     const ev = (r.delivery_id && deliveryEvent[r.delivery_id]) || '';
-    per[r.posting_id] ??= {};
-    per[r.posting_id][ev] ??= { views: 0, applyClicks: 0 };
-    if (r.event_type === 'view') per[r.posting_id][ev].views += 1;
-    else per[r.posting_id][ev].applyClicks += 1;
+    per[r.target] ??= {};
+    per[r.target][ev] ??= { views: 0, applyClicks: 0 };
+    if (r.event_type === 'view') per[r.target][ev].views += 1;
+    else per[r.target][ev].applyClicks += 1;
   });
   Object.entries(per).forEach(([pid, m]) => {
     out[pid].byEvent = Object.entries(m)

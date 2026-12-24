@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createClient, Session } from '@supabase/supabase-js';
-import { Users, CalendarDays, Ticket, Mic2, Megaphone, Handshake, Briefcase, MessageCircleQuestion } from 'lucide-react';
+import { Users, CalendarDays, Ticket, Mic2, Megaphone, Handshake, Briefcase, MessageCircleQuestion, Building2 } from 'lucide-react';
 import { Button, Field, Notice, Wordmark } from '@/components/ui';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
@@ -26,6 +26,7 @@ export const ADMIN_TABS = [
   { href: '/admin/coupons', label: 'クーポン', icon: Ticket },
   { href: '/admin/jobs', label: '求人', icon: Briefcase },
   { href: '/admin/questions', label: 'ききたいこと', icon: MessageCircleQuestion },
+  { href: '/admin/visits', label: '見学きっぷ', icon: Building2 },
   { href: '/admin/applications', label: '出演応募', icon: Mic2 },
 ];
 

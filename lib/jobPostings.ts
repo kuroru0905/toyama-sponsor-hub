@@ -91,12 +91,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 
 // 改行は残し、ほかの制御文字だけ取り除く
-function cleanText(v: unknown): string {
+export function cleanText(v: unknown): string {
   if (typeof v !== 'string') return '';
   return v.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim();
 }
 
-function textOf(body: Record<string, unknown>, key: string, label: string, max: number): string {
+export function textOf(body: Record<string, unknown>, key: string, label: string, max: number): string {
   const s = cleanText(body[key]);
   if (s.length > max) throw new HttpError(400, `${label}は${max}文字以内で入力してください`);
   return s;
@@ -106,7 +106,7 @@ function textOf(body: Record<string, unknown>, key: string, label: string, max: 
 // 上限年齢を付けるときに書けない、職務経験の条件（「未経験歓迎」「経験不問」は書ける）
 const EXPERIENCE_WORDS = /(?<!未)経験(?!不問)|経歴(?!不問)|実務(?!経験不問)|勤務歴(?!不問)|職歴(?!不問)|[0-9０-９]+\s*年以上/;
 
-const AGE_WORDS = /(\d{1,2}|[０-９]{1,2})\s*(歳|才|代)|若い方|若者限定|ミドル|シニア/;
+export const AGE_WORDS = /(\d{1,2}|[０-９]{1,2})\s*(歳|才|代)|若い方|若者限定|ミドル|シニア/;
 
 // 画面から送られた求人の中身を確かめる（下書き保存のときは空欄を許す）
 export async function parseJobContent(body: Record<string, unknown>): Promise<JobContent> {
