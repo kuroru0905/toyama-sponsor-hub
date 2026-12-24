@@ -7,7 +7,7 @@ import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { HttpError } from '@/lib/sponsorCoupons';
 import { AGE_WORDS, cleanText, endOfDayJst, jstDateOf, normalizeApplyTarget, textOf, todayJst } from '@/lib/jobPostings';
 import { fmtSlot, MAX_PUBLISHED, MAX_SLOTS, VISIT_KINDS, visitKindLabel, visitPhase, type VisitKind, type VisitSlot } from '@/lib/visitRules';
-import { AI_MODEL, askJson, cleanAiText } from '@/lib/ai';
+import { AI_MODEL, aiRateLimit, askJson, cleanAiText } from '@/lib/ai';
 import type { Level } from '@/lib/aiReview';
 
 export type VisitContent = {
@@ -121,6 +121,28 @@ export async function assertUnderLimit(sponsorId: string, exceptId: string) {
   if (live.length >= MAX_PUBLISHED) throw new HttpError(409, `公開中の見学きっぷは1社${MAX_PUBLISHED}件までです。終わるのを待つか、どれかを中止してください`);
 }
 
+// 申請のたびに運営へのメールとAIの判定が走るので、続けての申請に上限をつける（申請→直す→申請 の繰り返しを止める）
+const MAX_SUBMITS_PER_HOUR = 10;
+export async function assertSubmitRate(sponsorId: string) {
+  const { data, error } = await supabaseAdmin.from('workplace_visits').select('id').eq('sponsor_id', sponsorId);
+  if (error) throw new HttpError(500, '見学きっぷを読み込めませんでした');
+  const ids = (data ?? []).map((v) => v.id as string).slice(0, 200);
+  let recent = 0;
+  if (ids.length > 0) {
+    const { count } = await supabaseAdmin
+      .from('ai_reviews')
+      .select('id', { count: 'exact', head: true })
+      .eq('target_type', 'workplace_visit')
+      .in('target_id', ids)
+      .gt('created_at', new Date(Date.now() - 3600_000).toISOString());
+    recent = count ?? 0;
+  }
+  // AIの記録が残らなかった分は、サーバーごとの簡易な数え方で補う
+  if (recent >= MAX_SUBMITS_PER_HOUR || !aiRateLimit(`visit-submit:${sponsorId}`, MAX_SUBMITS_PER_HOUR)) {
+    throw new HttpError(429, `申請は1時間に${MAX_SUBMITS_PER_HOUR}回までです。少し時間をおいてください`);
+  }
+}
+
 // ---- AIの事前チェック ----
 export const VISIT_CHECK_LABEL = {
   discrimination: '年齢・性別などで絞る表現',
@@ -169,9 +191,9 @@ const SCHEMA = {
 } as const;
 
 // 連絡先（申込先）はAIに渡さない
+// 企業の文章に <visit> の区切りが混ざっていても、区切りとして読まれないようにする
 function visitText(c: VisitContent): string {
-  return [
-    '<visit>',
+  const body = [
     `種類：${visitKindLabel(c.kind)}`,
     `タイトル：${c.title}`,
     `内容：${c.description}`,
@@ -181,8 +203,8 @@ function visitText(c: VisitContent): string {
     `持ち物・服装：${c.belongings || '（記載なし）'}`,
     `交通費：${c.transport_note || '（記載なし）'}`,
     `安全上の条件：${c.safety_note || '（記載なし）'}`,
-    '</visit>',
   ].join('\n');
+  return `<visit>\n${body.replace(/[<>]/g, (ch) => (ch === '<' ? '＜' : '＞'))}\n</visit>`;
 }
 // 判定した文章の指紋（判定のあとに内容が変わったかを見分ける）
 export const visitHash = (c: VisitContent) => createHash('sha256').update(visitText(c)).digest('hex');
