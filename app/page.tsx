@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import Link from 'next/link';
 import { Check, X } from 'lucide-react';
 import { Badge, Button, Em, Field, Headline, Notice, TIER_METAL, Wordmark, buttonClass, rich } from '@/components/ui';
-import { Shelf, Tilt } from '@/components/motion';
+import { Tilt } from '@/components/motion';
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
 
@@ -22,6 +22,8 @@ type Plan = {
   id: TierType;
   name: string;
   short: string;
+  who: string; // だれ向けか
+  give: string; // 何を出すか（カードの見出し）
   price: string;
   per: 'event' | 'month'; // 企業・お店はイベント1回ごと、ファンは月額
   target: string;
@@ -61,34 +63,39 @@ const PLANS: Plan[] = [
     id: 'corporate',
     name: '企業プレミアム枠',
     short: '企業',
+    who: '会社の方',
+    give: 'しごときっぷを出す',
     price: '30,000',
     per: 'event',
     target: '社数はイベントごと',
     unit: '社',
-    lead: '地元企業の本気を、同世代の目線で若者のスマホと会場に届けます。採用や認知づくりに。',
+    lead: '求人と職場見学の案内を出し、若い人の匿名の質問に答えられます。会場でのCM放映なども付きます。',
     includes: '店舗ローカル枠・ファンサポーター枠の特典もすべて含みます',
     features: [
-      '開催後3か月、**公式LINEなどで紹介**',
+      '**求人情報の掲載**（AIの3行要約つき・マイページから申請）',
+      '求人への**匿名の質問**に回答',
+      '職場見学・社員と話す会などを案内する**見学きっぷの掲載**（マイページから申請）',
       'イベント会場メインビジョンでの**CM放映**（マイページから相談）',
       '企業PR**ショート動画の制作**（採用活動にも使えます・マイページから相談）',
+      '開催後3か月、**公式LINEなどで紹介**',
       'Webサイトへの**企業ロゴ／名称の掲載**',
-      'Webサイトへの**求人情報の掲載**',
-      '職場見学・社員と話す会などを案内する**見学きっぷの掲載**（マイページから申請）',
     ],
   },
   {
     id: 'store',
     name: '店舗ローカル枠',
     short: '店舗',
+    who: 'お店の方',
+    give: 'お店きっぷを出す',
     price: '10,000',
     per: 'event',
     target: '店数はイベントごと',
     unit: '店',
-    lead: 'ライブに入場したお客さんのLINEに、お店のクーポンが届きます。終演後の一軒目に。',
+    lead: 'ライブに入場した人のLINEに、お店のクーポンを届けます。ライブの3か月後まで使えます。',
     includes: 'ファンサポーター枠の特典もすべて含みます',
     features: [
-      '開催後3か月、**公式LINEなどで紹介**',
       '協賛したライブの入場者向け**LINEクーポン**の掲載（ライブの3か月後まで使えます・マイページから申請）',
+      '開催後3か月、**公式LINEなどで紹介**',
       '会場メインビジョンでの**店名掲載**',
     ],
   },
@@ -96,6 +103,8 @@ const PLANS: Plan[] = [
     id: 'fan',
     name: 'ファンサポーター枠',
     short: 'ファン',
+    who: '個人の方',
+    give: 'ファンとして応援する',
     price: '500',
     per: 'month',
     target: '200人が目標',
@@ -111,51 +120,46 @@ const PLANS: Plan[] = [
   },
 ];
 
-const STEPS = [
-  { title: 'スポンサーが支える', body: '地元の企業・お店は**イベントごとの協賛**で、ファンは**月500円から**支えます。' },
-  { title: 'ライブを開く', body: '集まったお金で、若い人が主役のライブを登別で続けて開きます。' },
-  { title: '入場するとクーポンが届く', body: 'LINEで買ったチケットで入場すると、**スポンサー店のクーポンが各店1回ずつ**使えるようになります。' },
-  { title: '終演後も、3か月お店へ', body: 'ライブ帰りのはしごにも、後日の来店にも。**ライブの3か月後まで**使えるので、街のお店に人が流れ続けます。' },
-];
+// 使う人のアプリ。求人と見学はLINEの外でも見られるので、アプリのページを直接開く
+const LIFF_URL = 'https://liff.line.me/2012539866-QYeWMdED';
+const JOBS_URL = 'https://toyama-line-ticket-coupon.vercel.app/jobs';
 
-// ヒーローの見本チケット（このサービスの仕組みそのものを1枚で見せる）
-function SampleTicket() {
-  return (
-    <Tilt
-      max={10}
-      aria-label="見本：ライブの電子チケットと、入場特典のクーポン"
-      className="mx-auto w-full max-w-[400px] rounded-card bg-paper shadow-[0_30px_60px_-20px_rgba(0,0,0,0.25)]"
-      style={{ ['--notch-bg' as string]: 'var(--surface)' }}
-    >
-      <div className="metal-surface metal-silver rounded-t-card px-7 pt-7 pb-6">
-        <div className="flex items-center justify-between">
-          <span className="text-[13px] font-medium text-ink-2">電子チケット</span>
-          <Badge tone="ok">入場済み</Badge>
-        </div>
-        <p className="mt-4 text-[28px] font-semibold leading-tight tracking-tight">MMS ライブ</p>
-        <p className="mt-1 text-[15px] text-ink-2">登別市民会館 大ホール</p>
-        <dl className="mt-6 grid grid-cols-3 gap-3">
-          {[
-            ['日付', '6/20'],
-            ['開演', '18:00'],
-            ['料金', '¥2,000'],
-          ].map(([k, v]) => (
-            <div key={k}>
-              <dt className="text-[12px] text-ink-2">{k}</dt>
-              <dd className="num text-[24px] font-semibold tracking-tight">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-      <div className="ticket-perf" />
-      <div className="metal-surface metal-cobalt rounded-b-card px-7 py-6">
-        <p className="metal-sub text-[13px] font-medium">入場特典</p>
-        <p className="mt-1 text-[19px] font-semibold leading-snug">お店のクーポンが各店で使えます</p>
-        <p className="metal-sub mt-1 text-[14px]">例：居酒屋〇〇の焼き鳥1本サービス。はしごOK・ライブの3か月後まで。</p>
-      </div>
-    </Tilt>
-  );
-}
+// 3つのきっぷ（同じ大きさで並べる。名前は仮）
+const KIPPU = [
+  {
+    id: 'work',
+    name: 'しごときっぷ',
+    title: '会社を知る',
+    body: '求人を3行で読み、匿名で質問し、見学に申し込めます。',
+    note: 'チケットがなくても見られます。',
+    link: '求人と見学を見る',
+    href: JOBS_URL,
+    face: 'bg-brand-glow text-[#06283a]',
+  },
+  {
+    id: 'shop',
+    name: 'お店きっぷ',
+    title: 'お店に寄る',
+    body: '入場したライブに協賛するお店で、クーポンが使えます。',
+    note: '各店1回ずつ、ライブの3か月後まで。LINEで開きます。',
+    link: 'クーポンを見る',
+    href: `${LIFF_URL}/?tab=coupons`,
+    face: 'bg-accent text-[#2b2100]',
+  },
+  {
+    id: 'event',
+    name: 'イベントきっぷ',
+    title: 'ライブに行く',
+    body: 'LINEで買って、スマホを見せて入場します。',
+    note: '若い人が主役のライブを、登別で開いています。LINEで開きます。',
+    link: 'ライブを見る',
+    href: LIFF_URL,
+    face: 'bg-brand text-white',
+  },
+] as const;
+
+// プランのカードにつける、きっぷの色の印
+const PLAN_CHIP: Record<TierType, string> = { corporate: 'bg-brand-glow', store: 'bg-accent', fan: 'bg-line-strong' };
 
 export default function SponsorHubPage() {
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
@@ -278,86 +282,81 @@ export default function SponsorHubPage() {
 
       <header className="glass sticky top-0 z-40 border-b border-line">
         <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between gap-4 px-4">
-          <Link href="/" className="text-[17px]">
+          <Link href="/" className="shrink-0 text-[17px] [&_img]:h-5 sm:[&_img]:h-6">
             <Wordmark />
           </Link>
           <nav aria-label="ページ内" className="flex items-center gap-1 sm:gap-4">
             {[
-              ['#how', '仕組み'],
-              ['#plans', '料金プラン'],
-              ['#supporters', 'パートナー'],
+              ['#work', 'しごと'],
+              ['#shop', 'お店'],
+              ['#event', 'イベント'],
             ].map(([href, label]) => (
               <a key={href} href={href} className="hidden px-2 py-2 text-[13px] text-ink-2 hover:text-ink md:inline-block">
                 {label}
               </a>
             ))}
-            <Link href="/mypage" className="px-2 py-2 text-[13px] text-ink-2 hover:text-ink">
+            <Link href="/mypage" className="hidden whitespace-nowrap px-1 py-2 text-[13px] text-ink-2 hover:text-ink min-[380px]:inline-block sm:px-2">
               マイページ
             </Link>
-            <a href="#plans" className={buttonClass('primary', 'sm')}>
-              申し込む
+            <a href="#plans" className={`${buttonClass('primary', 'sm')} whitespace-nowrap max-sm:!px-3 max-sm:!text-[14px]`}>
+              きっぷを出す
             </a>
           </nav>
         </div>
       </header>
 
       <main id="main">
-        {/* ヒーロー */}
-        <section className="overflow-hidden">
-          <div className="mx-auto grid max-w-6xl items-center gap-14 px-4 pt-14 pb-20 sm:pt-20 lg:grid-cols-[1.25fr_1fr] lg:pt-24 lg:pb-28">
-            <div>
-              <p className="text-[17px] font-semibold">
-                <span className="text-brand">まちきっぷ</span>
-                <span className="ml-3 text-ink-2">若者と地元企業をつなぐ、登別のライブとまち</span>
-              </p>
-              <h1 className="mt-4 text-[40px] font-semibold leading-[1.15] tracking-tight sm:text-[64px] sm:leading-[1.08]">
-                <span className="inline-block">ライブの入場券を、</span>
-                <span className="inline-block">お店へのきっぷに。</span>
-              </h1>
-              <p className="mt-6 max-w-[34rem] text-[19px] leading-[1.6] text-ink-2 sm:text-[21px]">
-                地元の企業・お店がイベントごとに協賛し、ファンが毎月少しずつ応援して、若い人が主役のライブを続けて開く。ライブに来た若者は、LINEに届く<Em>スポンサーのクーポン</Em>で、地元のお店や企業と出会う。
-              </p>
-              <div className="mt-9 flex flex-wrap items-center gap-x-8 gap-y-4">
-                <a href="#plans" className={buttonClass('primary', 'md')}>
-                  料金プランを見る
-                </a>
-                <a href="#how" className="inline-flex min-h-[44px] items-center text-[17px] text-brand hover:underline underline-offset-4">
-                  仕組みを見る ›
-                </a>
-              </div>
-              <p className="mt-10 text-[15px] text-ink-2">
-                いま <span className="num text-[21px] font-semibold text-ink">{sponsors.length}</span> 組のサポーターが参加しています
-              </p>
-            </div>
-            <SampleTicket />
+        {/* ヒーロー：下の3枚のきっぷが、この面に重なる */}
+        <section className="bg-[#0b1b3f] text-white">
+          <div className="mx-auto max-w-6xl px-4 pt-14 pb-28 sm:pt-20 sm:pb-32">
+            <h1 className="text-[36px] font-semibold leading-[1.2] tracking-tight sm:text-[64px] sm:leading-[1.15]">
+              <span className="inline-block">知らないまま、</span>
+              <span className="inline-block">町を出る前に。</span>
+            </h1>
+            <p className="mt-6 max-w-[38em] text-[17px] leading-[1.75] text-[#dfe6f7] sm:text-[19px]">
+              登別にどんな会社やお店があるか、どれだけ知っていますか。まちきっぷは、会いに行く理由を3つのきっぷにしてLINEに届けます。
+            </p>
           </div>
         </section>
 
-        {/* 仕組み（順番に意味があるので番号つき） */}
-        <section id="how" className="scroll-mt-16 pb-16 sm:pb-24">
-          <div className="mx-auto max-w-6xl px-4">
-            <Headline lead="仕組み。" rest="ライブの熱気が、街のお店に流れるまで。" />
-          </div>
-          <div className="mt-8">
-            <Shelf ariaLabel="仕組み">
-              {STEPS.map((st, i) => (
-                <article key={st.title} className="card card-lift flex min-h-[320px] flex-col p-8">
-                  <span className="num text-[56px] font-semibold leading-none tracking-tight text-brand">{i + 1}</span>
-                  <h3 className="mt-auto text-[24px] font-semibold leading-snug">{st.title}</h3>
-                  <p className="mt-3 text-[17px] leading-relaxed text-ink-2">{rich(st.body)}</p>
-                </article>
-              ))}
-            </Shelf>
-          </div>
+        {/* 3つのきっぷ */}
+        <section aria-label="3つのきっぷ" className="mx-auto -mt-16 max-w-6xl px-4 pb-16 sm:pb-24">
+          <ul className="space-y-4">
+            {KIPPU.map((k) => (
+              <li key={k.id} id={k.id} className="card scroll-mt-20 overflow-hidden md:flex">
+                <div
+                  className={`flex flex-col justify-center border-b-[3px] border-dashed border-surface px-7 py-6 md:w-[290px] md:shrink-0 md:border-b-0 md:border-r-[3px] ${k.face}`}
+                >
+                  <p className="text-[15px] font-semibold">{k.name}</p>
+                  <h2 className="mt-1 text-[28px] font-semibold leading-tight">{k.title}</h2>
+                </div>
+                <div className="flex flex-1 flex-col gap-x-8 gap-y-3 px-7 py-6 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <p className="text-[17px] leading-relaxed">{k.body}</p>
+                    <p className="mt-1 text-[14px] leading-relaxed text-ink-2">{k.note}</p>
+                  </div>
+                  <a
+                    href={k.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[44px] shrink-0 items-center text-[16px] font-semibold text-brand underline underline-offset-4 hover:text-brand-hover"
+                  >
+                    {k.link}
+                  </a>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-6 max-w-[44em] text-[17px] leading-[1.8]">イベントは、町と出会う入口のひとつです。</p>
         </section>
 
         {/* 料金プラン */}
         <section id="plans" className="scroll-mt-16 pb-16 sm:pb-24">
           <div className="mx-auto max-w-6xl px-4">
-            <Headline lead="まちきっぷ パートナーズ。" rest="企業・お店はイベントごとに協賛、個人は月500円から。" />
+            <Headline lead="きっぷを出す側になる。" rest="会社とお店はイベントごとに。" />
           </div>
-          <div className="mt-8" style={{ ['--notch-bg' as string]: 'var(--surface)' }}>
-            <Shelf ariaLabel="料金プラン">
+          <div className="mx-auto mt-8 max-w-6xl px-4" style={{ ['--notch-bg' as string]: 'var(--surface)' }}>
+            <div className="grid gap-5 lg:grid-cols-3">
               {PLANS.map((plan) => {
                 const bizTier = plan.per === 'event' ? (plan.id as 'corporate' | 'store') : null;
                 // この枠を募集しているイベント（上限が1以上）
@@ -372,16 +371,21 @@ export default function SponsorHubPage() {
                     max={4}
                     id={`plan-${plan.id}`}
                     aria-labelledby={`plan-${plan.id}-name`}
-                    className="card flex h-full scroll-mt-24 flex-col"
+                    className={`card flex h-full scroll-mt-24 flex-col ${plan.id === 'fan' ? 'order-2 lg:col-span-3' : ''}`}
                   >
                     <div className={`metal-surface ${TIER_METAL[plan.id]} rounded-t-card px-8 pt-8 pb-6`}>
                       <div className="flex items-start justify-between gap-3">
-                        <h3 id={`plan-${plan.id}-name`} className="text-[24px] font-semibold">
-                          {plan.name}
-                        </h3>
+                        <p className="flex items-center gap-2 text-[14px] font-semibold">
+                          <span aria-hidden className={`h-3.5 w-[22px] rounded ${PLAN_CHIP[plan.id]}`} />
+                          {plan.who}
+                        </p>
                         {full ? <Badge tone="danger">満枠</Badge> : <Badge tone="neutral">{plan.target}</Badge>}
                       </div>
-                      <p className="mt-5 flex items-baseline gap-1.5">
+                      <h3 id={`plan-${plan.id}-name`} className="mt-3 text-[24px] font-semibold leading-snug">
+                        {plan.give}
+                        <span className="mt-0.5 block text-[14px] font-medium text-ink-2">{plan.name}</span>
+                      </h3>
+                      <p className="mt-4 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
                         <span className="num text-[40px] font-semibold leading-none tracking-tight sm:text-[48px]">¥{plan.price}</span>
                         <span className="whitespace-nowrap text-[15px] text-ink-2">{plan.per === 'event' ? '／1イベント（税込）' : '／月（税込）'}</span>
                       </p>
@@ -392,7 +396,7 @@ export default function SponsorHubPage() {
 
                     <div className="flex flex-1 flex-col px-8 pt-6 pb-8">
                       {plan.includes && <p className="text-[15px] font-semibold text-brand">{plan.includes}</p>}
-                      <ul className={`${plan.includes ? 'mt-4' : ''} space-y-3`}>
+                      <ul className={`${plan.includes ? 'mt-4' : ''} ${plan.id === 'fan' ? 'grid gap-3 lg:grid-cols-2' : 'space-y-3'}`}>
                         {plan.features.map((f) => (
                           <li key={f} className="flex items-start gap-3 text-[15px] leading-relaxed">
                             <Check aria-hidden className="mt-1 h-4 w-4 shrink-0 text-brand" strokeWidth={2.6} />
@@ -417,8 +421,20 @@ export default function SponsorHubPage() {
                   </Tilt>
                 );
               })}
-            </Shelf>
-            <p className="mx-auto max-w-6xl px-4 text-[15px] leading-relaxed text-ink-2">
+              {/* 3枚目のきっぷ（申し込みはまだ受け付けていない） */}
+              <article className="card flex flex-col p-8 order-1">
+                <p className="flex items-center gap-2 text-[14px] font-semibold">
+                  <span aria-hidden className="h-3.5 w-[22px] rounded bg-brand" />
+                  主催者の方
+                </p>
+                <h3 className="mt-3 text-[24px] font-semibold leading-snug">イベントきっぷを出す</h3>
+                <p className="mt-4 text-[17px] leading-relaxed text-ink-2">
+                  チケットの販売と入場の受付です。いまは外山企画が開くイベントで使っています。
+                </p>
+                <p className="mt-auto pt-8 text-[15px] leading-relaxed text-ink-2">ほかの主催者への提供は、まだ始めていません。</p>
+              </article>
+            </div>
+            <p className="mt-6 text-[15px] leading-relaxed text-ink-2">
               企業・お店の協賛は<Em>イベント1回ごとのお支払い</Em>で、自動で続くことはありません。特典は、お支払いからフォロー終了日（開催日の3か月後）まで使えます。上の枠は、下の枠の特典もすべて使えます。企業・お店は<Em>請求書払い</Em>も選べます。ファンサポーター枠は、マイページから<Em>いつでも解約</Em>できます。
             </p>
           </div>
