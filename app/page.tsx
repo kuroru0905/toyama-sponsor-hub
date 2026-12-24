@@ -151,7 +151,7 @@ const KIPPU = [
     name: 'イベントきっぷ',
     title: 'ライブに行く',
     body: 'LINEで買って、スマホを見せて入場します。',
-    note: '若い人が主役のライブを、登別で開いています。LINEで開きます。',
+    note: '若い人が主役のライブを開いています。LINEで開きます。',
     link: 'ライブを見る',
     href: LIFF_URL,
     face: 'bg-brand text-white',
