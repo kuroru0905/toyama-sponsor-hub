@@ -112,7 +112,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
             .from('ticket_orders')
             .update({ status: 'refunded', refunded_at: new Date().toISOString(), stripe_refund_id: refund.id })
             .eq('id', o.id)
-            .in('status', ['pending', 'paid', 'used']);
+            // Stripeの返金の通知が先に届いて「返金済み」になっていても、返金の番号を残す
+            .in('status', ['pending', 'paid', 'used', 'refunded']);
           if (error) throw new Error(error.message);
           refunded += 1;
           refundedAmount += o.amount_jpy ?? 0;

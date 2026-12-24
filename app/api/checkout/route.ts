@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { supabaseAdmin } from '@/lib/supabaseAdmin';
 import { sendInvoiceAppliedMails } from '@/lib/sponsorMails';
+import { clientHash, hitRateLimit } from '@/lib/rateLimit';
 import { EVENT_PRICES, isEventTier, paidCount, sponsorableEvents } from '@/lib/eventSponsorship';
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
@@ -31,7 +32,9 @@ class InputError extends Error {}
 
 // 半角の英数字と記号だけ（引用符・全角・国際化ドメインは受け付けない：メール送信ライブラリの誤配送の脆弱性対策）
 const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
-const ALL_HOURLY_LIMIT = 30; // 申込は全体で1時間に30件まで（大量の仮登録を防ぐ）
+const ALL_HOURLY_LIMIT = 100; // 申込は全体で1時間に100件まで（大量の仮登録を防ぐ）
+const CLIENT_HOURLY_LIMIT = 10; // 同じ回線からの申込は1時間に10件まで（1人で全体の枠を埋められないように）
+const CLIENT_INVOICE_HOURLY_LIMIT = 2; // 同じ回線からの請求書払いの申込は1時間に2件まで
 const SAME_EMAIL_WINDOW_MS = 10 * 60 * 1000; // 同じメールアドレスからの申込は10分に1回まで
 const INVOICE_HOURLY_LIMIT = 10; // 請求書払いの申込は全体で1時間に10件まで（請求書メールの悪用を防ぐ）
 
@@ -94,6 +97,16 @@ export async function POST(req: NextRequest) {
           { error: '同じメールアドレスでのお申し込みを受け付けたばかりです。届いたメールをご確認ください（10分ほどあけて再度お試しいただけます）' },
           { status: 429 }
         );
+      }
+    }
+    // 同じ回線からの連続申込を制限（全体の上限より先に見る）
+    {
+      const client = clientHash(req);
+      const ok =
+        (await hitRateLimit(`checkout:${client}`, CLIENT_HOURLY_LIMIT, 3600)) &&
+        (paymentMethod !== 'invoice' || (await hitRateLimit(`checkout-invoice:${client}`, CLIENT_INVOICE_HOURLY_LIMIT, 3600)));
+      if (!ok) {
+        return NextResponse.json({ error: 'お申し込みが続いています。1時間ほどあけて、もう一度お試しください' }, { status: 429 });
       }
     }
     // 全体：1時間あたりの申込件数を制限
