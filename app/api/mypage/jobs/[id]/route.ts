@@ -15,6 +15,7 @@ import {
 } from '@/lib/jobPostings';
 import { sendMail, adminEmails } from '@/lib/mailer';
 import { reviewOnSubmit } from '@/lib/aiReview';
+import { hitRateLimit } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -47,6 +48,13 @@ async function requireFollow(sponsorId: string): Promise<string> {
   const end = await corporateFollowEnd(sponsorId);
   if (!end) throw new HttpError(403, '求人の作成・編集は、企業協賛の契約中（フォロー期間中）だけできます');
   return end;
+}
+
+// 申請・審査中の書き換えのたびに運営へのメールやAIの審査が動くので、1社ごとに回数の上限をつける
+const MAX_SUBMITS_PER_HOUR = 10;
+async function assertSubmitRate(sponsorId: string) {
+  if (!(await hitRateLimit(`job-submit:${sponsorId}`, MAX_SUBMITS_PER_HOUR, 3600)))
+    throw new HttpError(429, `求人の申請と、審査中・公開中の求人の変更は、合わせて1時間に${MAX_SUBMITS_PER_HOUR}回までです。少し時間をおいてください`);
 }
 
 async function notifyAdmin(kind: '新しい申請' | '公開中の求人の変更', company: string, email: string, c: JobContent) {
@@ -96,6 +104,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       if (changed) {
         const miss = missingFields(content);
         if (miss.length > 0) throw new HttpError(400, `公開中の求人の変更は、全部の項目がそろっている必要があります（足りない項目：${miss.join('・')}）`);
+        await assertSubmitRate(sponsor.id);
       }
       const { error } = await supabaseAdmin
         .from('job_postings')
@@ -119,6 +128,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       });
     }
 
+    const reviewAgain = posting.status === 'pending' && !sameContent(content, contentOf(posting));
+    if (reviewAgain) await assertSubmitRate(sponsor.id);
     const update: Record<string, unknown> = { ...content, expires_at: expiresAt, updated_at: now };
     if (posting.status === 'closed') {
       Object.assign(update, { status: 'draft', closed_at: null, closed_reason: null, reject_reason: null, published_at: null, content_updated_at: null });
@@ -126,7 +137,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     const { error } = await supabaseAdmin.from('job_postings').update(update).eq('id', posting.id);
     if (error) throw new HttpError(500, '保存できませんでした');
     // 審査中の内容を書き換えたら、AIの判定も新しい内容で作り直す
-    if (posting.status === 'pending') await reviewOnSubmit(content, posting.id);
+    if (reviewAgain) await reviewOnSubmit(content, posting.id);
     return NextResponse.json({
       ok: true,
       message:
@@ -158,6 +169,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       const content = contentOf(posting);
       const miss = missingFields(content);
       if (miss.length > 0) throw new HttpError(400, `申請する前に、次の項目を入力してください：${miss.join('・')}`);
+      await assertSubmitRate(sponsor.id);
       const { error } = await supabaseAdmin
         .from('job_postings')
         .update({ status: 'pending', submitted_at: now, reject_reason: null, updated_at: now })

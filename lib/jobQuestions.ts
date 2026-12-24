@@ -66,6 +66,9 @@ export async function screenQuestion(question: string, jobTitle: string): Promis
   });
 }
 
+// AIが失敗した質問を、もう一度見るまでの間隔
+const SCREEN_RETRY_SECONDS = 600;
+
 // まだAIが見ていない「確認待ち」の質問をふるい分ける（企業・運営が画面を開いたときに少しずつ）
 // AIが ok と判定した質問だけ、企業の回答待ちに進める。AIがオフのときは何もしない（運営が確かめる）
 export async function screenPendingQuestions(postingIds: string[] | null, limit = 5): Promise<void> {
@@ -92,6 +95,10 @@ export async function screenPendingQuestions(postingIds: string[] | null, limit 
   const todo = rows.filter((r) => !seen.has(r.id as string)).slice(0, limit);
   for (const r of todo) {
     try {
+      // 先に「AIが見ている途中」の印を付けた1回だけが進む（同時に何度呼ばれても、同じ質問をAIへ重ねて送らない）
+      const { data: claimed, error: claimError } = await supabaseAdmin.rpc('machikippu_claim_question', { p_id: r.id, p_retry_seconds: SCREEN_RETRY_SECONDS });
+      if (claimError) throw claimError;
+      if (claimed !== true) continue;
       const jp = (Array.isArray(r.job_postings) ? r.job_postings[0] : r.job_postings) as { title?: string } | null;
       const res = await screenQuestion(r.question as string, jp?.title ?? '');
       await supabaseAdmin.from('ai_reviews').insert({

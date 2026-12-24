@@ -63,6 +63,37 @@ async function sponsorsInFollow(): Promise<Set<string>> {
   return new Set((data ?? []).map((r) => r.sponsor_id as string));
 }
 
+const idOf = (v: string | { id: string } | null | undefined): string | null => (typeof v === 'string' ? v : v?.id ?? null);
+
+// 支払い（payment_intent）から、LINEのチケット注文を探す。チケット以外の支払いは null
+async function ticketOrderIdOf(paymentIntent: string): Promise<string | null> {
+  const list = await stripe.checkout.sessions.list({ payment_intent: paymentIntent, limit: 1 });
+  return list.data[0]?.metadata?.order_id ?? null;
+}
+
+async function markTicketRefunded(paymentIntent: string) {
+  const orderId = await ticketOrderIdOf(paymentIntent);
+  if (!orderId) return;
+  const { error } = await supabaseAdmin
+    .from('ticket_orders')
+    .update({ status: 'refunded', refunded_at: new Date().toISOString() })
+    .eq('id', orderId)
+    .in('status', ['paid', 'used']);
+  if (error) throw error;
+}
+
+// 渡せないチケットの代金を1回だけ全額返金する（通知が再送されても重ならない）
+async function refundTicketOnce(paymentIntent: string, orderId: string) {
+  try {
+    await stripe.refunds.create(
+      { payment_intent: paymentIntent, metadata: { order_id: orderId, cause: 'ticket_not_issued' } },
+      { idempotencyKey: `ticket-refund-${orderId}` }
+    );
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'charge_already_refunded') throw err;
+  }
+}
+
 export async function POST(req: NextRequest) {
   const payload = await req.text();
   const signature = req.headers.get('stripe-signature');
@@ -114,29 +145,14 @@ export async function POST(req: NextRequest) {
         // 購入者が決済後に画面を閉じても、チケットが「購入済み」になるための保険
         const orderId = session.metadata?.order_id;
         if (orderId && session.payment_status === 'paid') {
-          const { error } = await supabaseAdmin
-            .from('ticket_orders')
-            .update({ status: 'paid', paid_at: new Date().toISOString() })
-            .eq('id', orderId)
-            .eq('stripe_session_id', session.id)
-            .eq('status', 'pending');
-          if (error && error.code === '23505') {
-            // 二重購入（決済画面を2つ開いて両方払った等）：同じ公演のチケットはもう持っているので、2回目の支払いを自動で全額返金する
-            const pi = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
-            if (pi) {
-              await stripe.refunds.create(
-                { payment_intent: pi, reason: 'duplicate', metadata: { order_id: orderId, cause: 'duplicate_ticket' } },
-                { idempotencyKey: `duplicate-ticket-refund-${orderId}` }
-              );
-            }
-            await supabaseAdmin
-              .from('ticket_orders')
-              .update({ status: 'canceled' })
-              .eq('id', orderId)
-              .eq('status', 'pending');
-          } else if (error) {
-            // ほかのエラーはStripeに再送してもらう
-            throw new Error(`チケット注文の確定に失敗しました（${error.message}）`);
+          const { data: result, error } = await supabaseAdmin.rpc('machikippu_confirm_ticket', { p_order: orderId, p_session: session.id });
+          // DBのエラーはStripeに再送してもらう
+          if (error) throw new Error(`チケット注文の確定に失敗しました（${error.message}）`);
+          if (result === 'duplicate' || result === 'sold_out' || result === 'canceled') {
+            // 二重購入・支払いの間に満席・取り消し済みの注文：チケットは渡せないので、自動で全額返金する
+            const pi = idOf(session.payment_intent);
+            if (pi) await refundTicketOnce(pi, orderId);
+            await supabaseAdmin.from('ticket_orders').update({ status: 'canceled' }).eq('id', orderId).eq('status', 'pending');
           }
         }
         break;
@@ -147,6 +163,52 @@ export async function POST(req: NextRequest) {
         const session = event.data.object as Stripe.Checkout.Session;
         if (session.metadata?.kind === 'event_sponsorship') {
           await cancelPendingSponsorship({ column: 'stripe_session_id', value: session.id });
+        }
+        // チケット：押さえていた席を戻す
+        if (session.metadata?.order_id) {
+          const { error } = await supabaseAdmin
+            .from('ticket_orders')
+            .update({ status: 'canceled' })
+            .eq('id', session.metadata.order_id)
+            .eq('stripe_session_id', session.id)
+            .eq('status', 'pending');
+          if (error) throw error;
+        }
+        break;
+      }
+
+      // 全額返金した：チケットを使えなくする（一部だけの返金では止めない）
+      case 'charge.refunded': {
+        const charge = event.data.object as Stripe.Charge;
+        const pi = idOf(charge.payment_intent);
+        if (charge.refunded && pi) await markTicketRefunded(pi);
+        break;
+      }
+
+      // カード会社への異議申し立て：結果が出るまで入場とクーポンを止める
+      case 'charge.dispute.created': {
+        const pi = idOf((event.data.object as Stripe.Dispute).payment_intent);
+        const orderId = pi ? await ticketOrderIdOf(pi) : null;
+        if (orderId) {
+          const { error } = await supabaseAdmin.from('ticket_orders').update({ disputed_at: new Date().toISOString() }).eq('id', orderId);
+          if (error) throw error;
+        }
+        break;
+      }
+
+      // 異議申し立ての結果：こちらの主張が通れば元に戻す。負けたら返金済みにする
+      case 'charge.dispute.closed': {
+        const dispute = event.data.object as Stripe.Dispute;
+        const pi = idOf(dispute.payment_intent);
+        if (!pi) break;
+        if (dispute.status === 'lost') {
+          await markTicketRefunded(pi);
+        } else if (dispute.status === 'won' || dispute.status === 'warning_closed') {
+          const orderId = await ticketOrderIdOf(pi);
+          if (orderId) {
+            const { error } = await supabaseAdmin.from('ticket_orders').update({ disputed_at: null }).eq('id', orderId);
+            if (error) throw error;
+          }
         }
         break;
       }
